@@ -56,10 +56,14 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - uses: anthropics/claude-code-action@v1
+        env:
+          # The run ends when the agent's turn ends, so nothing may be left running in the background.
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           include_comments_by_actor: ${{ github.repository_owner }}
           claude_args: |
+            --model opus
             --max-turns 150
             --allowedTools "Bash,Read,Edit,Write,Glob,Grep,Skill,Task,Agent,TodoWrite"
             --append-system-prompt "Follow CLAUDE.md, GLOSSARY.md and docs/adr/. Do only what the owner asked in the comment. Commit and push only to this pull request's branch; never push to main and never merge. Run npm install if package-lock.json differs from main. Before you push code, npm run check must pass, and you never skip or weaken a test or a lint rule to get there."
