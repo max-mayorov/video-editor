@@ -17,6 +17,7 @@ Runs use the owner's Claude subscription, through the repository secret `CLAUDE_
 
 - **Trigger:** the checks pass on `main` after a merge. It can also be started by hand from the Actions tab, with or without a ticket number.
 - **Does:** picks the lowest-numbered ticket that is ready, builds it on `agent/ticket-<number>`, runs `npm run check`, and opens a draft PR.
+- **If it stops early:** when there is no PR, the same run asks the agent once to finish. The run's summary shows its last steps and final message.
 - **Triggers next:** the checks on that PR. Merging it starts the next run.
 - **Human re-entry:** the owner reviews the PR. If the run ends without a PR, the ticket changes from `ready-for-agent` to `needs-info`, with a comment that says why.
 - **No double work:** there is one run at a time, and none starts while an agent's PR is open. A ticket that already has an agent branch is skipped; delete the branch to try again.
