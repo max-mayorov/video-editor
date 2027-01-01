@@ -5,6 +5,7 @@ import simd
 // A tool for the tests. It never reads a real Recording.
 //
 // testing make <new.insv>    Films a made-up world with a made-up camera that leans over and shakes.
+//                            Adding "chained" leaves out the directory of records, as older files do.
 // testing look <video.mp4>   Prints what a stitched video shows, as JSON.
 //
 // The colour of everything in the made-up world says in which direction it is, so any pixel of a
@@ -35,13 +36,13 @@ func colour(of direction: Vector) -> SIMD4<UInt8> {
   return SIMD4(UInt8(c.z.rounded()), UInt8(c.y.rounded()), UInt8(c.x.rounded()), 255)
 }
 
-func makeRecording(at path: String) async throws {
+func makeRecording(at path: String, isChained: Bool) async throws {
   let lenses = try readLenses(lensValues, size: Double(lensSize))
   let movie = path + ".mp4"
   try await film(lenses, to: movie)
   var file = try Data(contentsOf: URL(fileURLWithPath: movie))
   try FileManager.default.removeItem(atPath: movie)
-  file.append(trailer())
+  file.append(trailer(isChained: isChained))
   try file.write(to: URL(fileURLWithPath: path))
 }
 
@@ -165,8 +166,8 @@ func tone(from start: Int, count: Int) -> CMSampleBuffer {
   return result!
 }
 
-/// The camera record, the motion record, and the directory that says where they are.
-func trailer() -> Data {
+/// The camera record and the motion record, and unless it's chained, the directory that says where they are.
+func trailer(isChained: Bool) -> Data {
   let firstFrame: UInt64 = 1_000_000_000
   var camera = Data()
   camera.append(contentsOf: [0x12, 11])
@@ -190,15 +191,27 @@ func trailer() -> Data {
     }
   }
 
-  var directory = Data()
-  for (id, length, start) in [(UInt16(0x101), camera.count, 0), (3, motion.count, camera.count)] {
-    directory.append(little: id)
-    directory.append(little: UInt32(length))
-    directory.append(little: UInt32(start))
+  func footer(_ id: UInt8, version: UInt8, _ record: Data) -> Data {
+    var footer = Data([version, id])
+    footer.append(little: UInt32(record.count))
+    return footer
   }
-  var result = camera + motion + directory
-  result.append(little: UInt16(0))
-  result.append(little: UInt32(directory.count))
+  let cameraFooter = footer(1, version: 1, camera)
+  var result = camera + cameraFooter + motion
+  if isChained {
+    result += footer(3, version: 0, motion)
+  } else {
+    var directory = Data()
+    for (id, length, start) in [
+      (UInt16(0x101), camera.count, 0), (3, motion.count, camera.count + cameraFooter.count),
+    ] {
+      directory.append(little: id)
+      directory.append(little: UInt32(length))
+      directory.append(little: UInt32(start))
+    }
+    result += footer(3, version: 0, motion) + directory + footer(0, version: 0, directory)
+  }
+  // The last footer is longer, and ends with the length of all this.
   result.append(Data(count: 32))
   result.append(little: UInt32(result.count + 40))
   result.append(Data(count: 4))
@@ -273,7 +286,7 @@ func look(at path: String) async throws -> Look {
 
 let arguments = CommandLine.arguments
 switch arguments.dropFirst().first {
-case "make": try await makeRecording(at: arguments[2])
+case "make": try await makeRecording(at: arguments[2], isChained: arguments.last == "chained")
 case "look": print(String(decoding: try JSONEncoder().encode(try await look(at: arguments[2])), as: UTF8.self))
-default: fatalError("Usage: testing make <new.insv> | testing look <video.mp4>")
+default: fatalError("Usage: testing make <new.insv> [chained] | testing look <video.mp4>")
 }

@@ -23,7 +23,9 @@ struct Trailer {
 
   private static let marker = Data("8db42d694ccc418790edff439fe026bf".utf8)
   private static let lastFooterLength = 78
+  private static let footerLength = 6
   private static let directoryEntryLength = 10
+  private static let directoryRecord: UInt8 = 0
   private static let cameraRecord: UInt8 = 1
   private static let motionRecord: UInt8 = 3
   private static let motionSampleLength = 20
@@ -35,24 +37,40 @@ struct Trailer {
     let footer = file.count - Self.lastFooterLength
     guard footer > 0, file.suffix(Self.marker.count) == Self.marker else { throw Self.damaged }
     let start = file.count - Int(try file.number(at: footer + 38, as: UInt32.self))
-    let directoryLength = Int(try file.number(at: footer + 2, as: UInt32.self))
-    let directory = footer - directoryLength
-    guard start >= 0, directory >= start else { throw Self.damaged }
-
-    // An entry is the record's id, its version, its length and where it starts.
-    var records: [UInt8: Range<Int>] = [:]
-    for entry in stride(from: directory, to: footer - Self.directoryEntryLength + 1, by: Self.directoryEntryLength) {
-      let id = try file.number(at: entry, as: UInt8.self)
-      let length = Int(try file.number(at: entry + 2, as: UInt32.self))
-      let position = start + Int(try file.number(at: entry + 6, as: UInt32.self))
-      if length > 0, position + length <= footer { records[id] = position..<position + length }
-    }
+    guard start >= 0 else { throw Self.damaged }
+    let records = try Self.findRecords(in: file, from: start, lastFooter: footer)
     guard let camera = records[Self.cameraRecord], let motion = records[Self.motionRecord] else { throw Self.damaged }
 
     let details = try CameraDetails(file.subdata(in: camera))
     guard let values = details.lensValues, let firstFrame = details.firstFrameMicroseconds else { throw Self.damaged }
     lensValues = values
     try readMotion(file.subdata(in: motion), firstFrame: firstFrame)
+  }
+
+  /// Every record is followed by a footer with its version, id and length, so they can be read from the
+  /// last to the first. In newer files the last one is a directory that says where the others are.
+  private static func findRecords(in file: Data, from start: Int, lastFooter: Int) throws -> [UInt8: Range<Int>] {
+    var records: [UInt8: Range<Int>] = [:]
+    var footer = lastFooter
+    while footer >= start {
+      let id = try file.number(at: footer + 1, as: UInt8.self)
+      let record = footer - Int(try file.number(at: footer + 2, as: UInt32.self))
+      guard record >= start else { break }
+      if id == directoryRecord {
+        // An entry is the record's id, its version, its length and where it starts.
+        for entry in stride(from: record, to: footer - directoryEntryLength + 1, by: directoryEntryLength) {
+          let length = Int(try file.number(at: entry + 2, as: UInt32.self))
+          let position = start + Int(try file.number(at: entry + 6, as: UInt32.self))
+          if length > 0, position + length <= lastFooter {
+            records[try file.number(at: entry, as: UInt8.self)] = position..<position + length
+          }
+        }
+        break
+      }
+      records[id] = record..<footer
+      footer = record - footerLength
+    }
+    return records
   }
 
   private mutating func readMotion(_ samples: Data, firstFrame: Double) throws {

@@ -92,6 +92,15 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the 
     expect(pictures.length).toBe(45);
   });
 
+  test("plays a Recording without a directory of records", { timeout: 60_000 }, async () => {
+    await run(testing, ["make", join(folder, "chained.insv"), "chained"]);
+
+    const response = await request("/api/video", { folder, recording: "chained.insv", start: "3" });
+
+    expect(response.status).toBe(200);
+    expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+  });
+
   test("says why a Recording can't be played", async () => {
     await writeFile(join(folder, "broken.insv"), "not a video");
 

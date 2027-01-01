@@ -95,7 +95,12 @@ export function streamVideo(
 
 function nextEvent(target: EventTarget, type: string, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    const happened = () => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    };
     const stop = () => {
+      target.removeEventListener(type, happened);
       reject(new DOMException("The video was closed", "AbortError"));
     };
     if (signal.aborted) {
@@ -103,13 +108,6 @@ function nextEvent(target: EventTarget, type: string, signal: AbortSignal): Prom
       return;
     }
     signal.addEventListener("abort", stop, { once: true });
-    target.addEventListener(
-      type,
-      () => {
-        signal.removeEventListener("abort", stop);
-        resolve();
-      },
-      { once: true },
-    );
+    target.addEventListener(type, happened, { once: true });
   });
 }
