@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import type { Readable } from "node:stream";
 import type { Stitcher } from "./stitcher.ts";
 import { StitchingError } from "./stitcher.ts";
 
-/** H.264 High 5.1 with AAC, as SphereStream.swift writes it. */
-const TYPE = 'video/mp4; codecs="avc1.640033,mp4a.40.2"';
+/** H.264 High 5.1 and AAC, as SphereStream.swift writes them. */
+const PICTURE_CODEC = "avc1.640033";
+const SOUND_CODEC = "mp4a.40.2";
 
 /** Stitches with the Swift program in `stitcher/`, which gets ready the first time it's needed. */
 export function macStitcher(getProgram: () => Promise<string>): Stitcher {
@@ -30,7 +32,16 @@ export function macStitcher(getProgram: () => Promise<string>): Stitcher {
       failed.catch(() => undefined);
       await Promise.race([once(video, "readable"), failed]);
       if (video.readableLength === 0) await failed;
-      return { type: TYPE, video };
+      return { type: typeOf(video), video };
     },
   };
+}
+
+/** Browsers refuse a video with other tracks than it was said to have, and a Recording can be without sound. */
+function typeOf(video: Readable): string {
+  // The program writes the description of all tracks in one go, before anything else.
+  const description = video.read() as Buffer;
+  video.unshift(description);
+  const codecs = description.includes("mp4a") ? `${PICTURE_CODEC},${SOUND_CODEC}` : PICTURE_CODEC;
+  return `video/mp4; codecs="${codecs}"`;
 }

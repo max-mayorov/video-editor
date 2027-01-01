@@ -5,7 +5,8 @@ import simd
 // A tool for the tests. It never reads a real Recording.
 //
 // testing make <new.insv>    Films a made-up world with a made-up camera that leans over and shakes.
-//                            Adding "chained" leaves out the directory of records, as older files do.
+//                            Adding "chained" leaves out the directory of records, as older files do,
+//                            and "silent" leaves out the sound.
 // testing look <video.mp4>   Prints what a stitched video shows, as JSON.
 //
 // The colour of everything in the made-up world says in which direction it is, so any pixel of a
@@ -36,17 +37,17 @@ func colour(of direction: Vector) -> SIMD4<UInt8> {
   return SIMD4(UInt8(c.z.rounded()), UInt8(c.y.rounded()), UInt8(c.x.rounded()), 255)
 }
 
-func makeRecording(at path: String, isChained: Bool) async throws {
+func makeRecording(at path: String, isChained: Bool, hasSound: Bool) async throws {
   let lenses = try readLenses(lensValues, size: Double(lensSize))
   let movie = path + ".mp4"
-  try await film(lenses, to: movie)
+  try await film(lenses, hasSound: hasSound, to: movie)
   var file = try Data(contentsOf: URL(fileURLWithPath: movie))
   try FileManager.default.removeItem(atPath: movie)
   file.append(trailer(isChained: isChained))
   try file.write(to: URL(fileURLWithPath: path))
 }
 
-func film(_ lenses: [Lens], to path: String) async throws {
+func film(_ lenses: [Lens], hasSound: Bool, to path: String) async throws {
   let writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: path), fileType: .mp4)
   let inputs = lenses.map { _ in
     AVAssetWriterInput(
@@ -75,13 +76,13 @@ func film(_ lenses: [Lens], to path: String) async throws {
       AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
       AVEncoderBitRateKey: 128_000,
     ])
-  for input in inputs + [sound] { writer.add(input) }
+  for input in hasSound ? inputs + [sound] : inputs { writer.add(input) }
   guard writer.startWriting() else { throw writer.error! }
   writer.startSession(atSourceTime: .zero)
 
   // Each at its own pace, because the writer makes one wait until the others have caught up.
   let frames = Int(seconds) * framesPerSecond
-  DispatchQueue.concurrentPerform(iterations: 3) { index in
+  DispatchQueue.concurrentPerform(iterations: hasSound ? 3 : 2) { index in
     let input = index < 2 ? inputs[index] : sound
     let rays = index < 2 ? (0..<lensSize * lensSize).map { ray(lenses[index], x: $0 % lensSize, y: $0 / lensSize) } : []
     for frame in 0..<frames {
@@ -286,7 +287,9 @@ func look(at path: String) async throws -> Look {
 
 let arguments = CommandLine.arguments
 switch arguments.dropFirst().first {
-case "make": try await makeRecording(at: arguments[2], isChained: arguments.last == "chained")
+case "make": 
+  try await makeRecording(
+    at: arguments[2], isChained: arguments.contains("chained"), hasSound: !arguments.contains("silent"))
 case "look": print(String(decoding: try JSONEncoder().encode(try await look(at: arguments[2])), as: UTF8.self))
-default: fatalError("Usage: testing make <new.insv> [chained] | testing look <video.mp4>")
+default: fatalError("Usage: testing make <new.insv> [chained] [silent] | testing look <video.mp4>")
 }

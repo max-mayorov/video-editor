@@ -53,22 +53,23 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the 
   const request = (path: string, query: Record<string, string>) =>
     app.request(`http://localhost${path}?${new URLSearchParams(query).toString()}`);
 
-  async function lookFrom(start: number): Promise<Look & { startsAt: number }> {
-    const response = await request("/api/video", { folder, recording: name, start: String(start) });
+  async function lookFrom(start: number, recording = name): Promise<Look & { startsAt: number; type: string | null }> {
+    const response = await request("/api/video", { folder, recording, start: String(start) });
     expect(response.status).toBe(200);
     const video = join(await folderWith({}), "sphere.mp4");
     const bytes = Buffer.from(await response.arrayBuffer());
     await writeFile(video, bytes);
     const { stdout } = await run(testing, ["look", video], { maxBuffer: 64 * 1024 * 1024 });
-    return { ...(JSON.parse(stdout) as Look), startsAt: startOfVideo(bytes) };
+    return { ...(JSON.parse(stdout) as Look), startsAt: startOfVideo(bytes), type: response.headers.get("Content-Type") };
   }
 
   test("shows a leaning, shaking Recording level and steady, with its sound", { timeout: 60_000 }, async () => {
     const original = createHash("sha256").update(await readFile(join(folder, name))).digest("hex");
 
-    const { hasSound, pictures } = await lookFrom(0);
+    const { hasSound, pictures, type } = await lookFrom(0);
 
     expect(hasSound).toBe(true);
+    expect(type).toBe('video/mp4; codecs="avc1.640033,mp4a.40.2"');
     expect(pictures.length).toBeGreaterThan(110);
     // Colours are only good for a few degrees, but that error stays the same from picture to picture.
     const errors = pictures.flatMap(({ points }) =>
@@ -90,6 +91,16 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the 
 
     expect(startsAt).toBeCloseTo(2.5, 1);
     expect(pictures.length).toBe(45);
+  });
+
+  test("plays a Recording without sound, and doesn't promise any", { timeout: 60_000 }, async () => {
+    await run(testing, ["make", join(folder, "silent.insv"), "silent"]);
+
+    const { hasSound, pictures, type } = await lookFrom(3, "silent.insv");
+
+    expect(hasSound).toBe(false);
+    expect(pictures.length).toBe(30);
+    expect(type).toBe('video/mp4; codecs="avc1.640033"');
   });
 
   test("plays a Recording without a directory of records", { timeout: 60_000 }, async () => {
