@@ -1,0 +1,101 @@
+:root {
+  color-scheme: light dark;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  --muted: light-dark(#5c6066, #a0a4aa);
+  --line: light-dark(#d9dce0, #3a3d42);
+  --accent: light-dark(#1f5fbf, #8ab4f8);
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 54rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+h2 {
+  font-size: 1.125rem;
+  margin-top: 2rem;
+}
+
+button,
+input {
+  font: inherit;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: light-dark(#fff, #10151c);
+}
+
+.path {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.path input {
+  flex: 1;
+  min-width: 0;
+}
+
+.folders {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+  max-height: 24rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.folders button {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+
+.folders button:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+[role="alert"] {
+  color: light-dark(#b3261e, #f2b8b5);
+}
