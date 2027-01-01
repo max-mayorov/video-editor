@@ -1,0 +1,85 @@
+import { useEffect, useState } from "react";
+import type { FolderContents } from "../api.ts";
+import { formatDate, formatLength } from "./format.ts";
+import { getRecordings, messageOf } from "./localApp.ts";
+
+export function RecordingList({ folder, onChangeFolder }: { folder: string; onChangeFolder: () => void }) {
+  const [contents, setContents] = useState<FolderContents | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isCurrent = true;
+    getRecordings(folder).then(
+      (found) => {
+        if (isCurrent) setContents(found);
+      },
+      (error: unknown) => {
+        if (isCurrent) setError(messageOf(error));
+      },
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [folder]);
+
+  return (
+    <section>
+      <p>
+        <button type="button" onClick={onChangeFolder}>
+          Pick another folder
+        </button>{" "}
+        <span className="muted">{folder}</span>
+      </p>
+      {error !== null && <p role="alert">{error}</p>}
+      {contents === null && error === null && <p>Looking for Recordings…</p>}
+      {contents && (
+        <>
+          <h2>Recordings</h2>
+          {contents.recordings.length === 0 ? (
+            <p>There are no Insta360 X4 Recordings directly in this folder.</p>
+          ) : (
+            <table aria-label="Recordings">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Date</th>
+                  <th className="number">Length</th>
+                </tr>
+              </thead>
+              <tbody>
+                {contents.recordings.map((recording) => (
+                  <tr key={recording.name}>
+                    <td>{recording.name}</td>
+                    <td>{formatDate(recording.recordedAt)}</td>
+                    <td className="number">{formatLength(recording.durationSeconds)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {contents.unusableFiles.length > 0 && (
+            <>
+              <h2>Files that can’t be used</h2>
+              <table aria-label="Files that can’t be used">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contents.unusableFiles.map((file) => (
+                    <tr key={file.name}>
+                      <td>{file.name}</td>
+                      <td>{file.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
