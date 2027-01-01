@@ -1,0 +1,986 @@
+<!doctype html>
+<!--
+  THROWAWAY MOCK-UP for ticket #5. It uses made-up Moments, talks to nothing,
+  and is not part of the app or its build. Open this file in a browser.
+  The first <script> block is the logic worth keeping; the rest is the page.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Mock-up: choosing Moments and fitting the length</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        --muted: light-dark(#5c6066, #a0a4aa);
+        --line: light-dark(#d9dce0, #3a3d42);
+        --accent: light-dark(#1f5fbf, #8ab4f8);
+        --soft: color-mix(in srgb, var(--accent) 10%, transparent);
+        --keep: light-dark(#1e7b3c, #7dd89a);
+        --drop: light-dark(#b3261e, #f2b8b5);
+      }
+      body {
+        margin: 0;
+      }
+      .throwaway {
+        background: repeating-linear-gradient(45deg, #f5c518, #f5c518 12px, #222 12px, #222 24px);
+        padding: 4px 0;
+      }
+      .throwaway p {
+        margin: 0 auto;
+        width: fit-content;
+        padding: 0.2rem 0.75rem;
+        background: #f5c518;
+        color: #111;
+        font-weight: 600;
+      }
+      main {
+        max-width: 60rem;
+        margin: 0 auto;
+        padding: 1.5rem 1.25rem 4rem;
+      }
+      h1 {
+        font-size: 1.5rem;
+        margin-bottom: 0.25rem;
+      }
+      h2 {
+        font-size: 1.125rem;
+        margin-top: 0;
+      }
+      .intro,
+      .muted {
+        color: var(--muted);
+      }
+      button,
+      select {
+        font: inherit;
+        padding: 0.35rem 0.75rem;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: light-dark(#fff, #10151c);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      nav.steps {
+        display: flex;
+        gap: 0.5rem;
+        margin: 1.25rem 0;
+        flex-wrap: wrap;
+      }
+      nav.steps button[aria-current="step"] {
+        background: var(--soft);
+        border-color: var(--accent);
+        font-weight: 600;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 15rem;
+        gap: 1.5rem;
+        align-items: start;
+      }
+      @media (max-width: 48rem) {
+        .layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      aside {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0.75rem 1rem;
+        font-size: 0.9rem;
+      }
+      aside h2 {
+        font-size: 0.95rem;
+      }
+      aside dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0.2rem 0.75rem;
+        margin: 0;
+      }
+      aside dt {
+        color: var(--muted);
+      }
+      aside dd {
+        margin: 0;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .changed {
+        background: color-mix(in srgb, #f5c518 35%, transparent);
+      }
+      .kinds {
+        list-style: none;
+        padding: 0;
+        margin: 1rem 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+        gap: 0.5rem;
+      }
+      .kinds label {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0.6rem 0.8rem;
+        cursor: pointer;
+      }
+      .kinds label:has(input:checked) {
+        border-color: var(--accent);
+        background: var(--soft);
+      }
+      .kinds .count {
+        font-size: 1.4rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        min-width: 1.6rem;
+        text-align: right;
+      }
+      .preview {
+        aspect-ratio: 16 / 9;
+        border-radius: 8px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        padding: 0.75rem 1rem;
+        color: #fff;
+        text-shadow: 0 1px 3px #000a;
+        box-sizing: border-box;
+      }
+      .preview strong {
+        font-size: 1.25rem;
+      }
+      .kind-scenery {
+        background: linear-gradient(160deg, #6fa8dc, #38761d);
+      }
+      .kind-action {
+        background: linear-gradient(160deg, #e69138, #990000);
+      }
+      .kind-reaction {
+        background: linear-gradient(160deg, #c27ba0, #674ea7);
+      }
+      .kind-speech {
+        background: linear-gradient(160deg, #76a5af, #134f5c);
+      }
+      .kind-animal {
+        background: linear-gradient(160deg, #b6a36b, #5b4a1c);
+      }
+      .kind-arrival {
+        background: linear-gradient(160deg, #a4c2f4, #3c4a7a);
+      }
+      .decide {
+        display: flex;
+        gap: 0.5rem;
+        margin: 0.75rem 0;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .decide .big {
+        font-size: 1.1rem;
+        padding: 0.6rem 1.5rem;
+      }
+      kbd {
+        font-size: 0.75rem;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 0 0.3rem;
+        color: var(--muted);
+      }
+      .strip {
+        display: flex;
+        gap: 0.35rem;
+        flex-wrap: wrap;
+        margin-top: 1rem;
+      }
+      .strip button {
+        font-size: 0.8rem;
+        padding: 0.15rem 0.5rem;
+      }
+      .keep {
+        color: var(--keep);
+        border-color: var(--keep);
+      }
+      .drop {
+        color: var(--drop);
+        border-color: var(--drop);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+        gap: 0.75rem;
+      }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0.4rem;
+      }
+      .card.is-kept {
+        border-color: var(--keep);
+      }
+      .card.is-dropped {
+        opacity: 0.5;
+      }
+      .card .preview {
+        padding: 0.4rem 0.6rem;
+        font-size: 0.85rem;
+      }
+      .card .preview strong {
+        font-size: 0.95rem;
+      }
+      .card .decide {
+        margin: 0.4rem 0 0;
+      }
+      .card .decide button {
+        flex: 1;
+      }
+      button[aria-pressed="true"].keep {
+        background: color-mix(in srgb, var(--keep) 18%, transparent);
+        font-weight: 600;
+      }
+      button[aria-pressed="true"].drop {
+        background: color-mix(in srgb, var(--drop) 18%, transparent);
+        font-weight: 600;
+      }
+      .variant {
+        display: flex;
+        gap: 0.5rem;
+        align-items: center;
+        margin-bottom: 1rem;
+        font-size: 0.9rem;
+      }
+      .timeline {
+        display: flex;
+        height: 3rem;
+        border-radius: 6px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        margin: 0.75rem 0 0.25rem;
+      }
+      .timeline div {
+        border-right: 2px solid light-dark(#fff, #111);
+        color: #fff;
+        font-size: 0.7rem;
+        padding: 0.2rem;
+        overflow: hidden;
+        white-space: nowrap;
+        box-sizing: border-box;
+      }
+      .timeline .room {
+        background: repeating-linear-gradient(45deg, transparent, transparent 6px, var(--line) 6px, var(--line) 8px);
+        color: var(--muted);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.9rem;
+      }
+      th,
+      td {
+        padding: 0.4rem 0.6rem 0.4rem 0;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+      }
+      .number {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .bar {
+        position: relative;
+        height: 0.6rem;
+        min-width: 8rem;
+        background: var(--line);
+        border-radius: 3px;
+      }
+      .bar span {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        background: var(--accent);
+        border-radius: 3px;
+      }
+      .question {
+        border: 2px solid var(--drop);
+        border-radius: 8px;
+        padding: 0.75rem 1rem;
+        margin: 1rem 0;
+      }
+      .question h3 {
+        margin: 0 0 0.5rem;
+        font-size: 1rem;
+      }
+      .question .decide {
+        margin-bottom: 0;
+      }
+      .target {
+        display: flex;
+        gap: 0.5rem;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="throwaway" role="note">
+      <p>Throwaway mock-up · made-up Moments · not part of the app</p>
+    </div>
+    <main>
+      <h1>Choosing Moments and fitting the length</h1>
+      <p class="intro">
+        A clickable sketch to settle two designs before the real screens are built: how the user picks Moment Kinds and
+        keeps or drops Proposals, and how kept Moments are trimmed to the Target Length, including the question asked
+        before a Moment is left out. Everything here is invented and forgotten when the page is reloaded.
+      </p>
+      <nav class="steps" aria-label="Steps" id="steps"></nav>
+      <div class="layout">
+        <section id="step" aria-live="polite"></section>
+        <aside aria-label="Where things stand" id="state"></aside>
+      </div>
+    </main>
+
+    <!-- The logic: plain functions over plain data, with no page code in them. -->
+    <script>
+      const KINDS = [
+        { key: "scenery", name: "Scenery", plural: "scenery" },
+        { key: "action", name: "Action", plural: "action" },
+        { key: "reaction", name: "Reaction", plural: "reactions" },
+        { key: "speech", name: "Speech", plural: "speech" },
+        { key: "animal", name: "Animal", plural: "animals" },
+        { key: "arrival", name: "Arrival and landmark", plural: "arrivals and landmarks" },
+      ];
+
+      /** How many Proposals there are of each Moment Kind. */
+      function countByKind(proposals) {
+        const counts = Object.fromEntries(KINDS.map((kind) => [kind.key, 0]));
+        for (const proposal of proposals) counts[proposal.kind] += 1;
+        return counts;
+      }
+
+      /** The Proposals of the chosen Moment Kinds, in the order they happened. */
+      function proposalsToReview(proposals, chosenKinds) {
+        return proposals.filter((p) => chosenKinds.includes(p.kind)).sort((a, b) => a.at - b.at || a.id - b.id);
+      }
+
+      /**
+       * Keep-or-drop decisions. `decisions` maps a Proposal id to "keep" or "drop";
+       * `history` lists earlier states so the last decision can be undone.
+       */
+      const NO_DECISIONS = { decisions: {}, history: [] };
+
+      function decide(review, id, decision) {
+        if (review.decisions[id] === decision) return review;
+        return {
+          decisions: { ...review.decisions, [id]: decision },
+          history: [...review.history, { decisions: review.decisions, id }],
+        };
+      }
+
+      function undo(review) {
+        const last = review.history.at(-1);
+        if (!last) return review;
+        return { decisions: last.decisions, history: review.history.slice(0, -1) };
+      }
+
+      /** The kept Moments among the Proposals in the queue. */
+      function keptOf(queue, review) {
+        return queue.filter((p) => review.decisions[p.id] === "keep");
+      }
+
+      /** The first Proposal in the queue still waiting for a decision, or null. */
+      function nextUndecided(queue, review) {
+        return queue.find((p) => !(p.id in review.decisions)) ?? null;
+      }
+
+      /**
+       * Trims the kept Moments to the Target Length. Each Moment gives up a share of the
+       * excess in proportion to how much it can lose, cut evenly from both ends. Moments
+       * the user agreed to leave out are skipped. When even the shortest versions don't
+       * fit, nothing is left out: `question` names the Moment the editor would leave out,
+       * how many would have to go in all, and the Target Length that would keep everything.
+       */
+      function fitToTarget(kept, targetSeconds, leftOutIds) {
+        const included = kept.filter((m) => !leftOutIds.includes(m.id)).sort((a, b) => a.at - b.at || a.id - b.id);
+        const leftOut = kept.filter((m) => leftOutIds.includes(m.id));
+        const fullTotal = sum(included.map((m) => m.length));
+        const shortestTotal = sum(included.map((m) => m.shortest));
+
+        if (shortestTotal > targetSeconds) {
+          const weakestFirst = [...included].sort((a, b) => a.score - b.score || b.at - a.at);
+          let toGo = 0;
+          for (let rest = shortestTotal; rest > targetSeconds; toGo += 1) rest -= weakestFirst[toGo].shortest;
+          return {
+            moments: included.map((m) => ({ moment: m, start: m.at, length: m.length })),
+            leftOut,
+            total: fullTotal,
+            question: { suggested: weakestFirst[0], toGo, targetThatFitsAll: Math.ceil(sum(kept.map((m) => m.shortest)) / 15) * 15 },
+          };
+        }
+
+        const excess = Math.max(0, fullTotal - targetSeconds);
+        const room = fullTotal - shortestTotal;
+        const moments = included.map((m) => {
+          const cut = room === 0 ? 0 : ((m.length - m.shortest) * excess) / room;
+          return { moment: m, start: m.at + cut / 2, length: m.length - cut };
+        });
+        return { moments, leftOut, total: sum(moments.map((m) => m.length)), question: null };
+      }
+
+      function sum(numbers) {
+        return numbers.reduce((a, b) => a + b, 0);
+      }
+    </script>
+
+    <!-- The page: a thin shell over the logic above. -->
+    <script>
+      // Made-up Proposals for a morning hike. `at` is seconds into the Outing, `length` and
+      // `shortest` are seconds, `score` is how interesting the editor thinks the Moment is.
+      // The two Moments at 41:10 overlap: same time, two Subjects.
+      const PROPOSALS = [
+        { id: 1, kind: "arrival", subject: "Trailhead sign", at: 95, length: 10, shortest: 4, score: 0.55 },
+        { id: 2, kind: "speech", subject: "Anna explains the route", at: 240, length: 26, shortest: 12, score: 0.6 },
+        { id: 3, kind: "scenery", subject: "Pine forest in morning light", at: 610, length: 18, shortest: 6, score: 0.5 },
+        { id: 4, kind: "animal", subject: "Deer crossing the path", at: 930, length: 12, shortest: 6, score: 0.9 },
+        { id: 5, kind: "action", subject: "Ben jumps the stream", at: 1320, length: 9, shortest: 5, score: 0.85 },
+        { id: 6, kind: "reaction", subject: "Anna laughs at the splash", at: 1326, length: 7, shortest: 4, score: 0.7 },
+        { id: 7, kind: "scenery", subject: "Waterfall from the bridge", at: 1700, length: 22, shortest: 8, score: 0.8 },
+        { id: 8, kind: "action", subject: "Scramble up the boulders", at: 2050, length: 30, shortest: 10, score: 0.65 },
+        { id: 9, kind: "speech", subject: "Ben calls out the last stretch", at: 2290, length: 6, shortest: 4, score: 0.35 },
+        { id: 10, kind: "scenery", subject: "Valley opening up", at: 2470, length: 20, shortest: 8, score: 0.75 },
+        { id: 11, kind: "reaction", subject: "Ben sees the valley", at: 2470, length: 8, shortest: 4, score: 0.6 },
+        { id: 12, kind: "arrival", subject: "Summit cross", at: 2920, length: 14, shortest: 6, score: 0.95 },
+        { id: 13, kind: "scenery", subject: "360 view from the summit", at: 3010, length: 28, shortest: 10, score: 0.9 },
+        { id: 14, kind: "reaction", subject: "High five at the top", at: 3060, length: 6, shortest: 3, score: 0.8 },
+        { id: 15, kind: "speech", subject: "Anna names the peaks", at: 3200, length: 35, shortest: 15, score: 0.45 },
+        { id: 16, kind: "animal", subject: "Marmot on a rock", at: 3480, length: 10, shortest: 5, score: 0.7 },
+        { id: 17, kind: "scenery", subject: "Clouds rolling in", at: 3900, length: 24, shortest: 8, score: 0.55 },
+        { id: 18, kind: "action", subject: "Running down the scree", at: 4300, length: 16, shortest: 6, score: 0.75 },
+        { id: 19, kind: "reaction", subject: "Ben slips, everyone laughs", at: 4308, length: 8, shortest: 4, score: 0.65 },
+        { id: 20, kind: "action", subject: "Crossing the wobbly bridge", at: 5100, length: 14, shortest: 6, score: 0.6 },
+        { id: 21, kind: "scenery", subject: "Lake at the bottom", at: 5650, length: 20, shortest: 7, score: 0.6 },
+        { id: 22, kind: "action", subject: "Stone skimming contest", at: 5800, length: 18, shortest: 8, score: 0.5 },
+      ];
+
+      const page = {
+        step: "kinds",
+        chosenKinds: [],
+        review: NO_DECISIONS,
+        reviewLayout: "one",
+        targetSeconds: 90,
+        leftOutIds: [],
+        pickingOther: false,
+        lastChange: "",
+      };
+
+      const STEPS = [
+        { key: "kinds", name: "1. Choose Moment Kinds" },
+        { key: "review", name: "2. Keep or drop" },
+        { key: "fit", name: "3. Fit the length" },
+      ];
+
+      function set(changes, lastChange) {
+        Object.assign(page, changes);
+        page.lastChange = lastChange ?? "";
+        render();
+      }
+
+      function time(seconds) {
+        const total = Math.round(seconds);
+        const s = String(total % 60).padStart(2, "0");
+        const m = Math.floor(total / 60) % 60;
+        const h = Math.floor(total / 3600);
+        return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+      }
+
+      function kindName(key) {
+        return KINDS.find((k) => k.key === key).name;
+      }
+
+      function el(tag, attributes = {}, ...children) {
+        const node = document.createElement(tag);
+        for (const [name, value] of Object.entries(attributes)) {
+          if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
+          else if (value === true) node.setAttribute(name, "");
+          else if (value !== false && value != null) node.setAttribute(name, value);
+        }
+        node.append(...children.flat().filter((c) => c != null && c !== false));
+        return node;
+      }
+
+      function queue() {
+        return proposalsToReview(PROPOSALS, page.chosenKinds);
+      }
+
+      function kept() {
+        return keptOf(queue(), page.review);
+      }
+
+      function keep(id) {
+        const p = PROPOSALS.find((x) => x.id === id);
+        set({ review: decide(page.review, id, "keep") }, `Kept “${p.subject}”`);
+      }
+
+      function drop(id) {
+        const p = PROPOSALS.find((x) => x.id === id);
+        set({ review: decide(page.review, id, "drop") }, `Dropped “${p.subject}”`);
+      }
+
+      function undoLast() {
+        const last = page.review.history.at(-1);
+        if (!last) return;
+        const p = PROPOSALS.find((x) => x.id === last.id);
+        set({ review: undo(page.review) }, `Undid the decision on “${p.subject}”`);
+      }
+
+      function preview(p, note) {
+        return el(
+          "div",
+          { class: `preview kind-${p.kind}`, role: "img", "aria-label": `Preview of ${p.subject}` },
+          el("span", {}, `${kindName(p.kind)} · ${time(p.at)} into the Outing · ${p.length} s`),
+          el("strong", {}, p.subject),
+          note ? el("span", {}, note) : null,
+        );
+      }
+
+      function renderSteps() {
+        const nav = document.getElementById("steps");
+        nav.replaceChildren(
+          ...STEPS.map((s) =>
+            el(
+              "button",
+              {
+                "aria-current": page.step === s.key ? "step" : false,
+                onclick: () => set({ step: s.key, pickingOther: false }),
+              },
+              s.name,
+            ),
+          ),
+        );
+      }
+
+      function renderKinds() {
+        const counts = countByKind(PROPOSALS);
+        const found = KINDS.filter((k) => counts[k.key] > 0)
+          .map((k) => `${counts[k.key]} ${k.plural}`)
+          .join(", ");
+        return [
+          el("h2", {}, "The editor found these Moments"),
+          el("p", {}, `${PROPOSALS.length} Proposals: ${found}. Which kinds do you want to go through?`),
+          el(
+            "ul",
+            { class: "kinds" },
+            KINDS.map((k) =>
+              el(
+                "li",
+                {},
+                el(
+                  "label",
+                  {},
+                  el("input", {
+                    type: "checkbox",
+                    checked: page.chosenKinds.includes(k.key),
+                    onchange: (event) =>
+                      set(
+                        {
+                          chosenKinds: event.target.checked
+                            ? [...page.chosenKinds, k.key]
+                            : page.chosenKinds.filter((c) => c !== k.key),
+                        },
+                        `${event.target.checked ? "Chose" : "Unchose"} ${k.plural}`,
+                      ),
+                  }),
+                  el("span", { class: "count" }, String(counts[k.key])),
+                  el("span", {}, k.name),
+                ),
+              ),
+            ),
+          ),
+          el(
+            "div",
+            { class: "decide" },
+            el(
+              "button",
+              { onclick: () => set({ chosenKinds: KINDS.map((k) => k.key) }, "Chose every kind") },
+              "Choose all",
+            ),
+            el(
+              "button",
+              {
+                class: "primary",
+                disabled: page.chosenKinds.length === 0,
+                onclick: () => set({ step: "review" }),
+              },
+              `Go through ${queue().length} Proposals`,
+            ),
+          ),
+          el(
+            "p",
+            { class: "muted" },
+            "Unchoosing a kind later hides its Proposals but remembers any decisions already made on them.",
+          ),
+        ];
+      }
+
+      function renderReview() {
+        const q = queue();
+        if (q.length === 0) {
+          return [el("h2", {}, "Keep or drop"), el("p", {}, "Choose at least one Moment Kind first.")];
+        }
+        const switcher = el(
+          "div",
+          { class: "variant" },
+          el("span", { class: "muted" }, "Layout to try:"),
+          el(
+            "button",
+            { "aria-pressed": String(page.reviewLayout === "one"), onclick: () => set({ reviewLayout: "one" }) },
+            "A · One at a time",
+          ),
+          el(
+            "button",
+            { "aria-pressed": String(page.reviewLayout === "grid"), onclick: () => set({ reviewLayout: "grid" }) },
+            "B · All at once",
+          ),
+        );
+        return [switcher, page.reviewLayout === "one" ? renderOneAtATime(q) : renderAllAtOnce(q)];
+      }
+
+      function renderOneAtATime(q) {
+        const current = nextUndecided(q, page.review);
+        const done = q.filter((p) => p.id in page.review.decisions).length;
+        const top = [el("h2", {}, `Keep or drop · ${Math.min(done + 1, q.length)} of ${q.length}`)];
+        const body = current
+          ? [
+              preview(current, "A short flat preview plays here, already pointing at the Subject."),
+              el(
+                "div",
+                { class: "decide" },
+                el("button", { class: "big drop", onclick: () => drop(current.id) }, "Drop ", el("kbd", {}, "D")),
+                el("button", { class: "big keep", onclick: () => keep(current.id) }, "Keep ", el("kbd", {}, "K")),
+                el(
+                  "button",
+                  { onclick: undoLast, disabled: page.review.history.length === 0 },
+                  "Undo ",
+                  el("kbd", {}, "U"),
+                ),
+              ),
+            ]
+          : [
+              el("p", {}, `All ${q.length} decided: ${kept().length} kept.`),
+              el(
+                "div",
+                { class: "decide" },
+                el("button", { onclick: undoLast, disabled: page.review.history.length === 0 }, "Undo"),
+                el("button", { class: "primary", onclick: () => set({ step: "fit" }) }, "Fit the length"),
+              ),
+            ];
+        const strip = el(
+          "div",
+          { class: "strip", "aria-label": "Decisions so far" },
+          q
+            .filter((p) => p.id in page.review.decisions)
+            .map((p) => {
+              const decision = page.review.decisions[p.id];
+              const other = decision === "keep" ? "drop" : "keep";
+              return el(
+                "button",
+                {
+                  class: decision,
+                  title: `Click to ${other} instead`,
+                  onclick: () => (other === "keep" ? keep(p.id) : drop(p.id)),
+                },
+                `${decision === "keep" ? "✓" : "✗"} ${p.subject}`,
+              );
+            }),
+        );
+        return el(
+          "div",
+          {},
+          top,
+          body,
+          el("p", { class: "muted" }, "Earlier decisions (click one to change it):"),
+          strip,
+        );
+      }
+
+      function renderAllAtOnce(q) {
+        return el(
+          "div",
+          {},
+          el("h2", {}, `Keep or drop · ${q.length} Proposals`),
+          el(
+            "div",
+            { class: "decide" },
+            el("button", { onclick: undoLast, disabled: page.review.history.length === 0 }, "Undo last decision"),
+            el("button", { class: "primary", onclick: () => set({ step: "fit" }) }, "Fit the length"),
+          ),
+          el(
+            "div",
+            { class: "grid" },
+            q.map((p) => {
+              const decision = page.review.decisions[p.id];
+              return el(
+                "div",
+                { class: `card ${decision === "keep" ? "is-kept" : ""} ${decision === "drop" ? "is-dropped" : ""}` },
+                preview(p),
+                el(
+                  "div",
+                  { class: "decide" },
+                  el(
+                    "button",
+                    { class: "drop", "aria-pressed": String(decision === "drop"), onclick: () => drop(p.id) },
+                    "Drop",
+                  ),
+                  el(
+                    "button",
+                    { class: "keep", "aria-pressed": String(decision === "keep"), onclick: () => keep(p.id) },
+                    "Keep",
+                  ),
+                ),
+              );
+            }),
+          ),
+        );
+      }
+
+      function renderFit() {
+        const k = kept();
+        const targetPicker = el(
+          "label",
+          { class: "target" },
+          "Target Length",
+          el(
+            "select",
+            {
+              onchange: (event) =>
+                set(
+                  { targetSeconds: Number(event.target.value), leftOutIds: [], pickingOther: false },
+                  `Target Length set to ${time(Number(event.target.value))}`,
+                ),
+            },
+            [...new Set([30, 45, 60, 90, 120, 180, 240, 300, page.targetSeconds])].sort((a, b) => a - b).map((s) =>
+              el("option", { value: String(s), selected: s === page.targetSeconds }, time(s)),
+            ),
+          ),
+        );
+        if (k.length === 0) {
+          return [el("h2", {}, "Fit the length"), targetPicker, el("p", {}, "Keep at least one Moment first.")];
+        }
+        const fit = fitToTarget(k, page.targetSeconds, page.leftOutIds);
+        return [
+          el("h2", {}, "Fit the length"),
+          targetPicker,
+          renderTimeline(fit),
+          fit.question ? renderQuestion(fit) : null,
+          renderFitTable(fit),
+          renderLeftOut(fit),
+        ];
+      }
+
+      function renderTimeline(fit) {
+        const scale = Math.max(fit.total, page.targetSeconds);
+        const over = Math.max(0, Math.round(fit.total - page.targetSeconds));
+        const room = Math.max(0, Math.round(page.targetSeconds - fit.total));
+        return el(
+          "div",
+          {},
+          el(
+            "div",
+            { class: "timeline", role: "img", "aria-label": "The Finished Video, Moment by Moment" },
+            fit.moments.map((m) =>
+              el(
+                "div",
+                {
+                  class: `kind-${m.moment.kind}`,
+                  style: `width:${(m.length / scale) * 100}%`,
+                  title: `${m.moment.subject}: ${m.length.toFixed(1)} s`,
+                },
+                m.moment.subject,
+              ),
+            ),
+            room > 0 ? el("div", { class: "room", style: `width:${(room / scale) * 100}%` }, "room to spare") : null,
+          ),
+          el(
+            "p",
+            { class: "muted" },
+            over > 0
+              ? `${time(fit.total)} long, ${time(over)} over the Target Length of ${time(page.targetSeconds)}.`
+              : `${time(fit.total)} long, Target Length ${time(page.targetSeconds)}.`,
+          ),
+        );
+      }
+
+      function renderQuestion(fit) {
+        const { suggested, toGo, targetThatFitsAll } = fit.question;
+        const included = fit.moments.map((m) => m.moment);
+        const leaveOut = (m) =>
+          set({ leftOutIds: [...page.leftOutIds, m.id], pickingOther: false }, `Left out “${m.subject}”`);
+        return el(
+          "div",
+          { class: "question", role: "alertdialog", "aria-label": "A Moment doesn't fit" },
+          el("h3", {}, "Even trimmed as short as they can go, your kept Moments don't fit."),
+          el(
+            "p",
+            {},
+            `Leave out “${suggested.subject}” (${kindName(suggested.kind)} at ${time(suggested.at)}), ` +
+              `or make the Target Length ${time(targetThatFitsAll)} so every Moment stays?`,
+          ),
+          toGo > 1
+            ? el("p", { class: "muted" }, `Leaving out one isn't enough: ${toGo} Moments would have to go.`)
+            : null,
+          el(
+            "div",
+            { class: "decide" },
+            el("button", { onclick: () => leaveOut(suggested) }, `Leave out “${suggested.subject}”`),
+            el(
+              "button",
+              {
+                class: "primary",
+                onclick: () =>
+                  set(
+                    { targetSeconds: targetThatFitsAll, leftOutIds: [], pickingOther: false },
+                    `Target Length set to ${time(targetThatFitsAll)}`,
+                  ),
+              },
+              `Make it ${time(targetThatFitsAll)}`,
+            ),
+            el("button", { onclick: () => set({ pickingOther: !page.pickingOther }) }, "Leave out another one…"),
+          ),
+          page.pickingOther
+            ? el(
+                "div",
+                { class: "strip", "aria-label": "Pick the Moment to leave out" },
+                included.map((m) => el("button", { onclick: () => leaveOut(m) }, m.subject)),
+              )
+            : null,
+        );
+      }
+
+      function renderFitTable(fit) {
+        return el(
+          "table",
+          { "aria-label": "Kept Moments after trimming" },
+          el(
+            "thead",
+            {},
+            el(
+              "tr",
+              {},
+              el("th", {}, "Moment"),
+              el("th", {}, "Kind"),
+              el("th", { class: "number" }, "Kept"),
+              el("th", {}, "Part used"),
+            ),
+          ),
+          el(
+            "tbody",
+            {},
+            fit.moments.map((m) =>
+              el(
+                "tr",
+                {},
+                el("td", {}, m.moment.subject, el("div", { class: "muted" }, `${time(m.moment.at)} into the Outing`)),
+                el("td", {}, kindName(m.moment.kind)),
+                el("td", { class: "number" }, `${m.length.toFixed(1)} of ${m.moment.length} s`),
+                el(
+                  "td",
+                  {},
+                  el(
+                    "div",
+                    { class: "bar", title: "The whole Moment, with the part used after trimming" },
+                    el("span", {
+                      style:
+                        `left:${((m.start - m.moment.at) / m.moment.length) * 100}%;` +
+                        `width:${(m.length / m.moment.length) * 100}%`,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      function renderLeftOut(fit) {
+        if (fit.leftOut.length === 0) return null;
+        return el(
+          "div",
+          {},
+          el("h2", { style: "margin-top:1.5rem" }, "Left out, with your agreement"),
+          el(
+            "div",
+            { class: "strip" },
+            fit.leftOut.map((m) =>
+              el(
+                "button",
+                {
+                  onclick: () =>
+                    set({ leftOutIds: page.leftOutIds.filter((id) => id !== m.id) }, `Put back “${m.subject}”`),
+                },
+                `Put back “${m.subject}”`,
+              ),
+            ),
+          ),
+        );
+      }
+
+      function renderState() {
+        const q = queue();
+        const decided = q.filter((p) => p.id in page.review.decisions);
+        const k = kept();
+        const fit = k.length > 0 ? fitToTarget(k, page.targetSeconds, page.leftOutIds) : null;
+        const rows = [
+          ["Kinds chosen", page.chosenKinds.length === 0 ? "none" : String(page.chosenKinds.length)],
+          ["To review", String(q.length)],
+          ["Decided", String(decided.length)],
+          ["Kept", String(k.length)],
+          ["Dropped", String(decided.length - k.length)],
+          ["Kept, untrimmed", time(sum(k.map((m) => m.length)))],
+          ["Target Length", time(page.targetSeconds)],
+          ["After trimming", !fit ? "–" : fit.question ? "doesn't fit yet" : time(fit.total)],
+          ["Left out", String(page.leftOutIds.filter((id) => k.some((m) => m.id === id)).length)],
+        ];
+        document
+          .getElementById("state")
+          .replaceChildren(
+            el("h2", {}, "Where things stand"),
+            el("dl", {}, rows.flatMap(([name, value]) => [el("dt", {}, name), el("dd", {}, value)])),
+            ...(page.lastChange ? [el("p", { class: "changed" }, `Just now: ${page.lastChange}`)] : []),
+            el("button", { onclick: () => location.reload() }, "Start over"),
+          );
+      }
+
+      function render() {
+        renderSteps();
+        const content =
+          page.step === "kinds" ? renderKinds() : page.step === "review" ? renderReview() : renderFit();
+        document.getElementById("step").replaceChildren(...[content].flat().filter(Boolean));
+        renderState();
+      }
+
+      document.addEventListener("keydown", (event) => {
+        if (page.step !== "review" || page.reviewLayout !== "one") return;
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.target.closest("input, select, textarea, [contenteditable]")) return;
+        const current = nextUndecided(queue(), page.review);
+        const key = event.key.toLowerCase();
+        if (key === "k" && current) keep(current.id);
+        else if (key === "d" && current) drop(current.id);
+        else if (key === "u") undoLast();
+      });
+
+      render();
+    </script>
+  </body>
+</html>
