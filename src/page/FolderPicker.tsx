@@ -78,18 +78,21 @@ export function FolderPicker({ onPick }: { onPick: (folder: string) => void }) {
               </li>
             ))}
           </ul>
-          <p>
-            <button
-              type="button"
-              className="primary"
-              onClick={() => {
-                onPick(listing.path);
-              }}
-            >
-              Use this folder
-            </button>{" "}
-            <span className="muted">{listing.path}</span>
-          </p>
+          {/* After a failed request, the listing is only there to navigate from. */}
+          {error === null && (
+            <p>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  onPick(listing.path);
+                }}
+              >
+                Use this folder
+              </button>{" "}
+              <span className="muted">{listing.path}</span>
+            </p>
+          )}
         </>
       )}
     </section>

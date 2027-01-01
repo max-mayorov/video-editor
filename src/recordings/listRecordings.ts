@@ -10,11 +10,12 @@ const SUPPORTED_CAMERA = "Insta360 X4";
 /** Finds the X4 Recordings directly inside a folder. Files are only ever opened for reading. */
 export async function listRecordings(folder: string): Promise<FolderContents> {
   const names = (await readdir(folder)).filter(isWorthMentioning);
-  const files = await Promise.all(names.map((name) => inspectFile(folder, name)));
 
   const recordings: Recording[] = [];
   const unusableFiles: UnusableFile[] = [];
-  for (const file of files) {
+  // One at a time, so that a large folder can't run out of open files.
+  for (const name of names) {
+    const file = await inspectFile(folder, name);
     if (file === null) continue;
     if ("reason" in file) unusableFiles.push(file);
     else recordings.push(file);

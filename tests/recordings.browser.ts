@@ -32,6 +32,7 @@ test("the user picks a folder and sees its Recordings", async ({ page }) => {
     await page.getByLabel("Folder path").fill("~/nowhere");
     await page.getByRole("button", { name: "Go" }).click();
     await expect(page.getByRole("alert")).toHaveText("This folder doesn't exist");
+    await expect(page.getByRole("button", { name: "Use this folder" })).toBeHidden();
   } finally {
     await server.close();
   }
