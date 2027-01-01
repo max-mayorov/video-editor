@@ -283,9 +283,6 @@
         background: repeating-linear-gradient(45deg, transparent, transparent 6px, var(--line) 6px, var(--line) 8px);
         color: var(--muted);
       }
-      .timeline .over {
-        background: repeating-linear-gradient(45deg, var(--drop), var(--drop) 6px, transparent 6px, transparent 10px);
-      }
       table {
         width: 100%;
         border-collapse: collapse;
@@ -365,34 +362,6 @@
         { key: "arrival", name: "Arrival and landmark", plural: "arrivals and landmarks" },
       ];
 
-      // Made-up Proposals for a morning hike. `at` is seconds into the Outing, `length` and
-      // `shortest` are seconds, `score` is how interesting the editor thinks the Moment is.
-      // The two Moments at 41:10 overlap: same time, two Subjects.
-      const PROPOSALS = [
-        { id: 1, kind: "arrival", subject: "Trailhead sign", at: 95, length: 10, shortest: 4, score: 0.55 },
-        { id: 2, kind: "speech", subject: "Anna explains the route", at: 240, length: 26, shortest: 12, score: 0.6 },
-        { id: 3, kind: "scenery", subject: "Pine forest in morning light", at: 610, length: 18, shortest: 6, score: 0.5 },
-        { id: 4, kind: "animal", subject: "Deer crossing the path", at: 930, length: 12, shortest: 6, score: 0.9 },
-        { id: 5, kind: "action", subject: "Ben jumps the stream", at: 1320, length: 9, shortest: 5, score: 0.85 },
-        { id: 6, kind: "reaction", subject: "Anna laughs at the splash", at: 1326, length: 7, shortest: 4, score: 0.7 },
-        { id: 7, kind: "scenery", subject: "Waterfall from the bridge", at: 1700, length: 22, shortest: 8, score: 0.8 },
-        { id: 8, kind: "action", subject: "Scramble up the boulders", at: 2050, length: 30, shortest: 10, score: 0.65 },
-        { id: 9, kind: "speech", subject: "Ben calls out the last stretch", at: 2290, length: 6, shortest: 4, score: 0.35 },
-        { id: 10, kind: "scenery", subject: "Valley opening up", at: 2470, length: 20, shortest: 8, score: 0.75 },
-        { id: 11, kind: "reaction", subject: "Ben sees the valley", at: 2470, length: 8, shortest: 4, score: 0.6 },
-        { id: 12, kind: "arrival", subject: "Summit cross", at: 2920, length: 14, shortest: 6, score: 0.95 },
-        { id: 13, kind: "scenery", subject: "360 view from the summit", at: 3010, length: 28, shortest: 10, score: 0.9 },
-        { id: 14, kind: "reaction", subject: "High five at the top", at: 3060, length: 6, shortest: 3, score: 0.8 },
-        { id: 15, kind: "speech", subject: "Anna names the peaks", at: 3200, length: 35, shortest: 15, score: 0.45 },
-        { id: 16, kind: "animal", subject: "Marmot on a rock", at: 3480, length: 10, shortest: 5, score: 0.7 },
-        { id: 17, kind: "scenery", subject: "Clouds rolling in", at: 3900, length: 24, shortest: 8, score: 0.55 },
-        { id: 18, kind: "action", subject: "Running down the scree", at: 4300, length: 16, shortest: 6, score: 0.75 },
-        { id: 19, kind: "reaction", subject: "Ben slips, everyone laughs", at: 4308, length: 8, shortest: 4, score: 0.65 },
-        { id: 20, kind: "action", subject: "Crossing the wobbly bridge", at: 5100, length: 14, shortest: 6, score: 0.6 },
-        { id: 21, kind: "scenery", subject: "Lake at the bottom", at: 5650, length: 20, shortest: 7, score: 0.6 },
-        { id: 22, kind: "action", subject: "Stone skimming contest", at: 5800, length: 18, shortest: 8, score: 0.5 },
-      ];
-
       /** How many Proposals there are of each Moment Kind. */
       function countByKind(proposals) {
         const counts = Object.fromEntries(KINDS.map((kind) => [kind.key, 0]));
@@ -425,6 +394,11 @@
         return { decisions: last.decisions, history: review.history.slice(0, -1) };
       }
 
+      /** The kept Moments among the Proposals in the queue. */
+      function keptOf(queue, review) {
+        return queue.filter((p) => review.decisions[p.id] === "keep");
+      }
+
       /** The first Proposal in the queue still waiting for a decision, or null. */
       function nextUndecided(queue, review) {
         return queue.find((p) => !(p.id in review.decisions)) ?? null;
@@ -434,8 +408,8 @@
        * Trims the kept Moments to the Target Length. Each Moment gives up a share of the
        * excess in proportion to how much it can lose, cut evenly from both ends. Moments
        * the user agreed to leave out are skipped. When even the shortest versions don't
-       * fit, nothing is left out: `question` names the Moment the editor would leave out
-       * and the Target Length that would keep everything.
+       * fit, nothing is left out: `question` names the Moment the editor would leave out,
+       * how many would have to go in all, and the Target Length that would keep everything.
        */
       function fitToTarget(kept, targetSeconds, leftOutIds) {
         const included = kept.filter((m) => !leftOutIds.includes(m.id)).sort((a, b) => a.at - b.at || a.id - b.id);
@@ -444,12 +418,14 @@
         const shortestTotal = sum(included.map((m) => m.shortest));
 
         if (shortestTotal > targetSeconds) {
-          const weakest = [...included].sort((a, b) => a.score - b.score || b.at - a.at)[0];
+          const weakestFirst = [...included].sort((a, b) => a.score - b.score || b.at - a.at);
+          let toGo = 0;
+          for (let rest = shortestTotal; rest > targetSeconds; toGo += 1) rest -= weakestFirst[toGo].shortest;
           return {
             moments: included.map((m) => ({ moment: m, start: m.at, length: m.length })),
             leftOut,
             total: fullTotal,
-            question: { suggested: weakest, targetThatFitsAll: Math.ceil(shortestTotal / 15) * 15 },
+            question: { suggested: weakestFirst[0], toGo, targetThatFitsAll: Math.ceil(sum(kept.map((m) => m.shortest)) / 15) * 15 },
           };
         }
 
@@ -469,6 +445,34 @@
 
     <!-- The page: a thin shell over the logic above. -->
     <script>
+      // Made-up Proposals for a morning hike. `at` is seconds into the Outing, `length` and
+      // `shortest` are seconds, `score` is how interesting the editor thinks the Moment is.
+      // The two Moments at 41:10 overlap: same time, two Subjects.
+      const PROPOSALS = [
+        { id: 1, kind: "arrival", subject: "Trailhead sign", at: 95, length: 10, shortest: 4, score: 0.55 },
+        { id: 2, kind: "speech", subject: "Anna explains the route", at: 240, length: 26, shortest: 12, score: 0.6 },
+        { id: 3, kind: "scenery", subject: "Pine forest in morning light", at: 610, length: 18, shortest: 6, score: 0.5 },
+        { id: 4, kind: "animal", subject: "Deer crossing the path", at: 930, length: 12, shortest: 6, score: 0.9 },
+        { id: 5, kind: "action", subject: "Ben jumps the stream", at: 1320, length: 9, shortest: 5, score: 0.85 },
+        { id: 6, kind: "reaction", subject: "Anna laughs at the splash", at: 1326, length: 7, shortest: 4, score: 0.7 },
+        { id: 7, kind: "scenery", subject: "Waterfall from the bridge", at: 1700, length: 22, shortest: 8, score: 0.8 },
+        { id: 8, kind: "action", subject: "Scramble up the boulders", at: 2050, length: 30, shortest: 10, score: 0.65 },
+        { id: 9, kind: "speech", subject: "Ben calls out the last stretch", at: 2290, length: 6, shortest: 4, score: 0.35 },
+        { id: 10, kind: "scenery", subject: "Valley opening up", at: 2470, length: 20, shortest: 8, score: 0.75 },
+        { id: 11, kind: "reaction", subject: "Ben sees the valley", at: 2470, length: 8, shortest: 4, score: 0.6 },
+        { id: 12, kind: "arrival", subject: "Summit cross", at: 2920, length: 14, shortest: 6, score: 0.95 },
+        { id: 13, kind: "scenery", subject: "360 view from the summit", at: 3010, length: 28, shortest: 10, score: 0.9 },
+        { id: 14, kind: "reaction", subject: "High five at the top", at: 3060, length: 6, shortest: 3, score: 0.8 },
+        { id: 15, kind: "speech", subject: "Anna names the peaks", at: 3200, length: 35, shortest: 15, score: 0.45 },
+        { id: 16, kind: "animal", subject: "Marmot on a rock", at: 3480, length: 10, shortest: 5, score: 0.7 },
+        { id: 17, kind: "scenery", subject: "Clouds rolling in", at: 3900, length: 24, shortest: 8, score: 0.55 },
+        { id: 18, kind: "action", subject: "Running down the scree", at: 4300, length: 16, shortest: 6, score: 0.75 },
+        { id: 19, kind: "reaction", subject: "Ben slips, everyone laughs", at: 4308, length: 8, shortest: 4, score: 0.65 },
+        { id: 20, kind: "action", subject: "Crossing the wobbly bridge", at: 5100, length: 14, shortest: 6, score: 0.6 },
+        { id: 21, kind: "scenery", subject: "Lake at the bottom", at: 5650, length: 20, shortest: 7, score: 0.6 },
+        { id: 22, kind: "action", subject: "Stone skimming contest", at: 5800, length: 18, shortest: 8, score: 0.5 },
+      ];
+
       const page = {
         step: "kinds",
         chosenKinds: [],
@@ -520,7 +524,7 @@
       }
 
       function kept() {
-        return queue().filter((p) => page.review.decisions[p.id] === "keep");
+        return keptOf(queue(), page.review);
       }
 
       function keep(id) {
@@ -761,7 +765,7 @@
             {
               onchange: (event) =>
                 set(
-                  { targetSeconds: Number(event.target.value), pickingOther: false },
+                  { targetSeconds: Number(event.target.value), leftOutIds: [], pickingOther: false },
                   `Target Length set to ${time(Number(event.target.value))}`,
                 ),
             },
@@ -771,7 +775,7 @@
           ),
         );
         if (k.length === 0) {
-          return [el("h2", {}, "Fit the length"), targetPicker, el("p", {}, "Keep at least one Proposal first.")];
+          return [el("h2", {}, "Fit the length"), targetPicker, el("p", {}, "Keep at least one Moment first.")];
         }
         const fit = fitToTarget(k, page.targetSeconds, page.leftOutIds);
         return [
@@ -818,7 +822,7 @@
       }
 
       function renderQuestion(fit) {
-        const { suggested, targetThatFitsAll } = fit.question;
+        const { suggested, toGo, targetThatFitsAll } = fit.question;
         const included = fit.moments.map((m) => m.moment);
         const leaveOut = (m) =>
           set({ leftOutIds: [...page.leftOutIds, m.id], pickingOther: false }, `Left out “${m.subject}”`);
@@ -832,6 +836,9 @@
             `Leave out “${suggested.subject}” (${kindName(suggested.kind)} at ${time(suggested.at)}), ` +
               `or make the Target Length ${time(targetThatFitsAll)} so every Moment stays?`,
           ),
+          toGo > 1
+            ? el("p", { class: "muted" }, `Leaving out one isn't enough: ${toGo} Moments would have to go.`)
+            : null,
           el(
             "div",
             { class: "decide" },
@@ -842,7 +849,7 @@
                 class: "primary",
                 onclick: () =>
                   set(
-                    { targetSeconds: targetThatFitsAll, pickingOther: false },
+                    { targetSeconds: targetThatFitsAll, leftOutIds: [], pickingOther: false },
                     `Target Length set to ${time(targetThatFitsAll)}`,
                   ),
               },
@@ -939,7 +946,7 @@
           ["Decided", String(decided.length)],
           ["Kept", String(k.length)],
           ["Dropped", String(decided.length - k.length)],
-          ["Kept, untrimmed", time(k.reduce((a, m) => a + m.length, 0))],
+          ["Kept, untrimmed", time(sum(k.map((m) => m.length)))],
           ["Target Length", time(page.targetSeconds)],
           ["After trimming", !fit ? "–" : fit.question ? "doesn't fit yet" : time(fit.total)],
           ["Left out", String(page.leftOutIds.filter((id) => k.some((m) => m.id === id)).length)],
@@ -949,7 +956,7 @@
           .replaceChildren(
             el("h2", {}, "Where things stand"),
             el("dl", {}, rows.flatMap(([name, value]) => [el("dt", {}, name), el("dd", {}, value)])),
-            page.lastChange ? el("p", { class: "changed" }, `Just now: ${page.lastChange}`) : null,
+            ...(page.lastChange ? [el("p", { class: "changed" }, `Just now: ${page.lastChange}`)] : []),
             el("button", { onclick: () => location.reload() }, "Start over"),
           );
       }
@@ -964,7 +971,8 @@
 
       document.addEventListener("keydown", (event) => {
         if (page.step !== "review" || page.reviewLayout !== "one") return;
-        if (event.target.closest("input, select, textarea")) return;
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.target.closest("input, select, textarea, [contenteditable]")) return;
         const current = nextUndecided(queue(), page.review);
         const key = event.key.toLowerCase();
         if (key === "k" && current) keep(current.id);
