@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer } from "./startServer.ts";
 
@@ -7,6 +8,8 @@ const port = Number(process.env.PORT ?? 4360);
 try {
   const { url } = await startServer({
     homeFolder: homedir(),
+    // Where macOS apps keep their own files, well away from any folder of Recordings.
+    dataFolder: join(homedir(), "Library", "Application Support", "360 Video Editor"),
     pageFolder: fileURLToPath(new URL("../../dist", import.meta.url)),
     port,
   });
