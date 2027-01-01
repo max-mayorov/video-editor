@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startServer } from "../src/server/startServer.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
+import { noStitcher } from "./standInStitcher.ts";
 
 test("the user picks a folder and sees its Recordings", async ({ page }) => {
   const home = await folderWith({});
@@ -12,6 +13,7 @@ test("the user picks a folder and sees its Recordings", async ({ page }) => {
   const server = await startServer({
     homeFolder: home,
     pageFolder: join(import.meta.dirname, "../dist"),
+    stitcher: noStitcher,
     port: 0,
   });
 

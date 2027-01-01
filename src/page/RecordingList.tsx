@@ -1,9 +1,14 @@
 import { useEffect, useState } from "react";
-import type { FolderContents } from "../api.ts";
+import type { FolderContents, Recording } from "../api.ts";
 import { formatDate, formatLength } from "./format.ts";
 import { getRecordings, messageOf } from "./localApp.ts";
 
-export function RecordingList({ folder, onChangeFolder }: { folder: string; onChangeFolder: () => void }) {
+export function RecordingList(props: {
+  folder: string;
+  onChangeFolder: () => void;
+  onOpen: (recording: Recording) => void;
+}) {
+  const { folder, onChangeFolder, onOpen } = props;
   const [contents, setContents] = useState<FolderContents | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,7 +54,17 @@ export function RecordingList({ folder, onChangeFolder }: { folder: string; onCh
               <tbody>
                 {contents.recordings.map((recording) => (
                   <tr key={recording.name}>
-                    <td>{recording.name}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => {
+                          onOpen(recording);
+                        }}
+                      >
+                        {recording.name}
+                      </button>
+                    </td>
                     <td>{formatDate(recording.recordedAt)}</td>
                     <td className="number">{formatLength(recording.durationSeconds)}</td>
                   </tr>

@@ -5,9 +5,10 @@ import type { FolderContents, FolderListing } from "../src/api.ts";
 import { createApp } from "../src/server/app.ts";
 import { startServer } from "../src/server/startServer.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
+import { noStitcher, standInStitcher } from "./standInStitcher.ts";
 
 async function request(homeFolder: string, path: string, query: Record<string, string> = {}) {
-  const app = createApp({ homeFolder, pageFolder: homeFolder });
+  const app = createApp({ homeFolder, pageFolder: homeFolder, stitcher: noStitcher });
   const response = await app.request(`http://localhost${path}?${new URLSearchParams(query).toString()}`);
   return { status: response.status, body: (await response.json()) as unknown };
 }
@@ -141,9 +142,32 @@ test("explains why a folder can't be opened", async () => {
   });
 });
 
+test("answers with the stitched video of a Recording, from the time that was asked for", async () => {
+  const folder = await folderWith({ "a.insv": insvFile() });
+  const stitcher = standInStitcher({ type: "video/mp4", video: Buffer.from("a video") });
+  const app = createApp({ homeFolder: folder, pageFolder: folder, stitcher });
+
+  const response = await app.request("http://localhost/api/video?folder=~&recording=a.insv&start=12.5");
+
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Content-Type")).toBe("video/mp4");
+  expect(await response.text()).toBe("a video");
+  expect(stitcher.requests).toEqual([{ recordingPath: join(folder, "a.insv"), startSeconds: 12.5 }]);
+});
+
+test.each([
+  ["a Recording that is gone", { recording: "gone.insv" }, 404, "This Recording isn't there any more"],
+  ["a path instead of a name", { recording: "../a.insv" }, 400, "No Recording was chosen"],
+  ["a time that isn't one", { recording: "a.insv", start: "soon" }, 400, "No Recording was chosen"],
+])("doesn't stitch %s", async (_, query, status, error) => {
+  const folder = await folderWith({ "a.insv": insvFile() });
+
+  expect(await request("/", "/api/video", { folder, ...query })).toEqual({ status, body: { error } });
+});
+
 test("can only be reached from the computer it runs on", async () => {
   const home = await folderWith({});
-  const server = await startServer({ homeFolder: home, pageFolder: home, port: 0 });
+  const server = await startServer({ homeFolder: home, pageFolder: home, stitcher: noStitcher, port: 0 });
   try {
     expect(server.address.address).toBe("127.0.0.1");
     expect((await fetch(`${server.url}/api/folders`)).status).toBe(200);
@@ -151,7 +175,7 @@ test("can only be reached from the computer it runs on", async () => {
     await server.close();
   }
 
-  const app = createApp({ homeFolder: home, pageFolder: home });
+  const app = createApp({ homeFolder: home, pageFolder: home, stitcher: noStitcher });
   const disguised = await app.request("http://attacker.example/api/folders");
   expect(disguised.status).toBe(403);
 });

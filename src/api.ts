@@ -18,6 +18,12 @@ export interface FolderContents {
   unusableFiles: UnusableFile[];
 }
 
+/**
+ * GET /api/video?folder=…&recording=…&start=… answers with the Recording as a steady, level video of
+ * the whole sphere, from `start` seconds to its end. `StitchedVideo` describes the picture. It is made
+ * while it is being read, so a page that stops reading holds the work back.
+ */
+
 /** GET /api/folders?path=… (the home folder when there is no path) */
 export interface FolderListing {
   path: string;
