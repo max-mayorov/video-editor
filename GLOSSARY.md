@@ -35,3 +35,7 @@ _Avoid_: Angle, camera, orientation
 **Finished Video**:
 The single flat video made from the kept **Moments** of one **Outing**.
 _Avoid_: Export, output, edit
+
+**Target Length**:
+How long the user wants the **Finished Video** of an **Outing** to be. Kept **Moments** are trimmed to fit it, and a kept **Moment** is never left out without asking.
+_Avoid_: Duration, limit
