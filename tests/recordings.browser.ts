@@ -16,8 +16,8 @@ async function withEditor(home: string, dataFolder: string, use: (url: string) =
 }
 
 async function setUpOuting(page: Page, folderName: string) {
-  await page.getByRole("button", { name: "Start a new Outing" }).click();
   await page.getByRole("button", { name: folderName }).click();
+  await expect(page.getByLabel("Folder path")).toHaveValue(new RegExp(`/${folderName}$`));
   await page.getByRole("button", { name: "Use this folder" }).click();
   await page.getByLabel("Spoken language").selectOption({ label: "German" });
   await page.getByLabel("Target Length").fill("2.5");
@@ -39,12 +39,7 @@ test("the user sets up an Outing from a folder and sees its Recordings", async (
     await expect(page.getByRole("button", { name: "Use this folder" })).toBeHidden();
     await page.getByLabel("Folder path").fill("~");
     await page.getByRole("button", { name: "Go" }).click();
-    await page.getByRole("button", { name: "Alps" }).click();
-    await expect(page.getByLabel("Folder path")).toHaveValue(join(home, "Alps"));
-    await page.getByRole("button", { name: "Use this folder" }).click();
-    await page.getByLabel("Spoken language").selectOption({ label: "German" });
-    await page.getByLabel("Target Length").fill("2.5");
-    await page.getByRole("button", { name: "Save the Outing" }).click();
+    await setUpOuting(page, "Alps");
 
     await expect(page.getByRole("heading", { name: "Alps" })).toBeVisible();
     await expect(page.getByText("Spoken language: German")).toBeVisible();
@@ -67,6 +62,7 @@ test("the user reopens an Outing after a restart, changes its Target Length, and
 
   await withEditor(home, dataFolder, async (url) => {
     await page.goto(url);
+    await page.getByRole("button", { name: "Start a new Outing" }).click();
     await setUpOuting(page, "Alps");
     await expect(page.getByText("Saved: 2:30")).toBeVisible();
   });

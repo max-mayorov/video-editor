@@ -60,24 +60,25 @@ export const SPOKEN_LANGUAGES = [
 
 export type SpokenLanguage = (typeof SPOKEN_LANGUAGES)[number]["code"];
 
-export interface Outing {
-  id: string;
-  /** The name of the Outing's folder. */
-  name: string;
+/** The longest Target Length, far beyond the few minutes that Finished Videos are meant to be. */
+export const MAX_TARGET_LENGTH_SECONDS = 2 * 60 * 60;
+
+/** What the user chooses when setting up an Outing. POST /api/outings makes an Outing from it. */
+export interface OutingSetup {
   /** Where the Outing's Recordings are. */
   folder: string;
   language: SpokenLanguage;
   targetLengthSeconds: number;
-  /** When the Outing was set up, as an ISO 8601 time. */
-  createdAt: string;
 }
 
-/**
- * GET /api/outings lists them, newest first. POST /api/outings with an {@link OutingSetup} makes one.
- * GET /api/outings/:id opens one, and PATCH /api/outings/:id with part of an {@link OutingSetup} changes it.
- */
-export interface OutingSetup {
-  folder: string;
-  language: SpokenLanguage;
-  targetLengthSeconds: number;
+/** PATCH /api/outings/:id changes these. */
+export type OutingChanges = Partial<Pick<OutingSetup, "folder" | "targetLengthSeconds">>;
+
+/** GET /api/outings lists them, newest first. GET /api/outings/:id opens one. */
+export interface Outing extends OutingSetup {
+  id: string;
+  /** The name of the Outing's folder. */
+  name: string;
+  /** When the Outing was set up, as an ISO 8601 time. */
+  createdAt: string;
 }

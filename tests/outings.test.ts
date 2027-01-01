@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rename } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -152,4 +152,53 @@ test("lists Outings newest first", async () => {
   const second = await setUpOuting(dataFolder, await folderWith({}));
 
   expect((await startApp(dataFolder)("GET", "/api/outings")).body).toEqual([second, first]);
+});
+
+test("other websites can't set up an Outing", async () => {
+  const dataFolder = await newDataFolder();
+  const app = createApp({ homeFolder: "/", pageFolder: "/", dataFolder });
+  const setup = { folder: await folderWith({}), language: "en", targetLengthSeconds: 180 };
+
+  // What a page on another website can send without the browser asking this app first.
+  const response = await app.request("http://127.0.0.1/api/outings", {
+    method: "POST",
+    body: JSON.stringify(setup),
+    headers: { "Content-Type": "text/plain" },
+  });
+
+  expect(response.status).toBe(415);
+  expect((await startApp(dataFolder)("GET", "/api/outings")).body).toEqual([]);
+
+  const withCharset = await app.request("http://127.0.0.1/api/outings", {
+    method: "POST",
+    body: JSON.stringify(setup),
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+  expect(withCharset.status).toBe(201);
+});
+
+test("a damaged saved Outing doesn't hide the others", async () => {
+  const dataFolder = await newDataFolder();
+  const outing = await setUpOuting(dataFolder, await folderWith({}));
+  await writeFile(join(dataFolder, "outings", "00000000-0000-0000-0000-000000000000.json"), "{ half an Outi");
+
+  expect((await startApp(dataFolder)("GET", "/api/outings")).body).toEqual([outing]);
+});
+
+test("refuses a folder that is only spaces", async () => {
+  const request = startApp(await newDataFolder());
+
+  expect(await request("POST", "/api/outings", { folder: "   ", language: "en", targetLengthSeconds: 60 })).toEqual({
+    status: 400,
+    body: { error: "No folder was chosen" },
+  });
+});
+
+test("only the Target Length and the folder can be changed", async () => {
+  const dataFolder = await newDataFolder();
+  const outing = await setUpOuting(dataFolder, await folderWith({}));
+
+  const changed = await startApp(dataFolder)("PATCH", `/api/outings/${outing.id}`, { language: "fr" });
+
+  expect(changed.body).toEqual(outing);
 });

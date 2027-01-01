@@ -26,6 +26,11 @@ export function createApp({ homeFolder, pageFolder, dataFolder }: AppOptions): H
     if (!LOCAL_HOSTS.has(new URL(c.req.url).hostname)) {
       return c.json<ApiError>({ error: "The editor can only be used on this computer" }, 403);
     }
+    // Other websites can send a form or plain text here without asking the browser first, but not JSON.
+    const mediaType = c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && mediaType !== "application/json") {
+      return c.json<ApiError>({ error: "The editor only accepts JSON" }, 415);
+    }
     await next();
   });
 

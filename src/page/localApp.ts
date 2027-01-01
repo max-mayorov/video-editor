@@ -1,4 +1,4 @@
-import type { ApiError, FolderContents, FolderListing, Outing, OutingSetup } from "../api.ts";
+import type { ApiError, FolderContents, FolderListing, Outing, OutingChanges, OutingSetup } from "../api.ts";
 
 /** What the local app refused, with its message for the user. */
 export class LocalAppError extends Error {
@@ -36,7 +36,7 @@ export const getOuting = (id: string) => send<Outing>("GET", `/api/outings/${enc
 
 export const createOuting = (setup: OutingSetup) => send<Outing>("POST", "/api/outings", {}, setup);
 
-export const changeOuting = (id: string, changes: Partial<OutingSetup>) =>
+export const changeOuting = (id: string, changes: OutingChanges) =>
   send<Outing>("PATCH", `/api/outings/${encodeURIComponent(id)}`, {}, changes);
 
 export function messageOf(error: unknown): string {

@@ -1,3 +1,5 @@
+import { MAX_TARGET_LENGTH_SECONDS } from "../api.ts";
+
 /** Target Lengths are typed in minutes, and saved in seconds. */
 export function TargetLengthField({ minutes, onChange }: { minutes: string; onChange: (minutes: string) => void }) {
   return (
@@ -6,9 +8,9 @@ export function TargetLengthField({ minutes, onChange }: { minutes: string; onCh
       <input
         type="number"
         className="minutes"
-        min={0.5}
-        max={120}
-        step={0.5}
+        min={1 / 60}
+        max={MAX_TARGET_LENGTH_SECONDS / 60}
+        step="any"
         required
         value={minutes}
         onChange={(event) => {
@@ -22,4 +24,5 @@ export function TargetLengthField({ minutes, onChange }: { minutes: string; onCh
 
 export const secondsOf = (minutes: string) => Math.round(Number(minutes) * 60);
 
-export const minutesOf = (seconds: number) => String(seconds / 60);
+/** Rounded to a hundredth of a minute, so that a length in seconds such as 100 stays readable. */
+export const minutesOf = (seconds: number) => String(Math.round((seconds / 60) * 100) / 100);
