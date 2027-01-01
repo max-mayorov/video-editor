@@ -99,3 +99,19 @@ td {
 [role="alert"] {
   color: light-dark(#b3261e, #f2b8b5);
 }
+
+select {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.setup label {
+  display: block;
+  margin: 0.75rem 0;
+}
+
+input.minutes {
+  width: 5rem;
+}
