@@ -26,4 +26,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ### Software factory
 
-When designing a software factory, the runner (the sandbox agents run in) is GitHub Actions. Ask before building any workflows.
+Agents build `ready-for-agent` tickets in GitHub Actions. See `docs/agents/software-factory.md`. Ask the owner before adding or changing a workflow.
