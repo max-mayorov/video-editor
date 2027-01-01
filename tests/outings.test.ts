@@ -5,10 +5,11 @@ import { expect, test } from "vitest";
 import { type Outing, SPOKEN_LANGUAGES } from "../src/api.ts";
 import { createApp } from "../src/server/app.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
+import { noStitcher } from "./standInStitcher.ts";
 
 /** Starts the app the way `npm start` would. Starting it again with the same data folder is a restart. */
 function startApp(dataFolder: string) {
-  const app = createApp({ homeFolder: "/", pageFolder: "/", dataFolder });
+  const app = createApp({ homeFolder: "/", pageFolder: "/", dataFolder, stitcher: noStitcher });
   return async (method: string, path: string, body?: unknown) => {
     const response = await app.request(`http://localhost${path}`, {
       method,
@@ -156,7 +157,7 @@ test("lists Outings newest first", async () => {
 
 test("other websites can't set up an Outing", async () => {
   const dataFolder = await newDataFolder();
-  const app = createApp({ homeFolder: "/", pageFolder: "/", dataFolder });
+  const app = createApp({ homeFolder: "/", pageFolder: "/", dataFolder, stitcher: noStitcher });
   const setup = { folder: await folderWith({}), language: "en", targetLengthSeconds: 180 };
 
   // What a page on another website can send without the browser asking this app first.

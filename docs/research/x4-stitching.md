@@ -1,6 +1,6 @@
 # How X4 stitching works
 
-What the stitching test (issue #4) found out about Insta360 X4 `.insv` files, and the settings that gave a stitched, steady, level picture. The working test code is in [`prototypes/x4-stitching`](../../prototypes/x4-stitching). It is a prototype: take the maths and the numbers from it, not its structure.
+What the stitching test (issue #4) found out about Insta360 X4 `.insv` files, and the settings that gave a stitched, steady, level picture. The app's stitcher is in [`stitcher`](../../stitcher). The test code, which also has the calibration, is in [`prototypes/x4-stitching`](../../prototypes/x4-stitching).
 
 The field meanings below were worked out from two Recordings from one camera (firmware 1.9.21, 3840 x 3840 per lens, 29.97 fps). They are not from Insta360 documentation. Items marked _inferred_ were not checked separately.
 
@@ -89,7 +89,7 @@ The factory values alone leave the lenses about 4° apart at the seam. The corre
 3. **Level:** rotate each acceleration sample into that frame and smooth it over about 1.5 seconds (Gaussian). The result points up. Turn the orientation so that it points straight up. Smoothing both forwards and backwards avoids a lag, but needs the whole motion record, which is small enough to read at once.
 4. **Time:** use the orientation at `video time - 0.0079 s`.
 5. **Rolling shutter:** both sensors read from the top row to the bottom row in 0.0275 s. A pixel in row `v` uses the orientation at `(v / 3840 - 0.5) · 0.0275 s` from the frame's time. The row depends on the orientation, so repeat the lookup two or three times. 33 orientations per frame are enough, with blending in between.
-6. **Heading:** the samples followed the camera's heading, smoothed over about a second. The steadiness measurements smoothed it over about 6 seconds.
+6. **Heading:** the samples followed the camera's heading, smoothed over about a second. The steadiness measurements smoothed it over about 6 seconds. The app adds up the camera's turns and pulls the result towards the stick's direction, because a stick held upright points nowhere.
 
 The time offset matters. At 960 x 540, in 8 seconds of each Recording, the typical frame-to-frame shake in pixels was:
 
@@ -120,9 +120,27 @@ On a Mac mini with an M6 and 32 GB of memory:
 - A full 1080p H.264 export took 9 to 10 seconds per minute of footage, including decoding both lenses, seam matching and sound. Two hours would take about 20 minutes.
 - Three 960 x 540 exports at the same time each took about 26 seconds per minute of footage.
 
+### Playing in the browser
+
+[ADR-0005](../adr/0005-stitch-the-sphere-look-around-in-the-page.md) explains how the app plays a Recording. Measured in Chrome on the same Mac, with both Recordings:
+
+- All 30 pictures a second were shown, and none were dropped.
+- The first picture appeared after about 0.9 seconds, and after about 0.7 seconds when jumping to another time.
+
+| Sphere video | Time to stitch a minute of footage |
+| --- | --- |
+| 3840 x 1920, H.264 (used) | 19 s |
+| 3840 x 1920, HEVC | 21 s |
+| 5760 x 2880, HEVC | 47 s |
+| 7680 x 3840, HEVC | 84 s |
+
+macOS can only write the video in pieces when it encodes the sound again, so the page doesn't get the exact original sound track. An export can still copy it.
+
 ## Not tested
 
-- Playing in a browser, or any part of this on Linux. The maths above is ordinary shader code, but whether a browser can decode both HEVC tracks fast enough is open.
+- Playing in Safari, Firefox or Vivaldi
+- Recordings longer than about a minute
+- Decoding both lenses in the browser, or any part of this on Linux
 - FFmpeg
 - Daylight footage, other resolutions, frame rates or shooting modes, and a second camera
 - Lens guards. The camera stores several sets of lens values, and it is unknown whether guards change which one applies.

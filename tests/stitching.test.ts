@@ -1,0 +1,151 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { beforeAll, describe, expect, test } from "vitest";
+import { createApp } from "../src/server/app.ts";
+import { buildSwift, swiftFilesIn } from "../src/stitching/buildStitcher.ts";
+import { macStitcher } from "../src/stitching/macStitcher.ts";
+import { folderWith } from "./generatedFiles.ts";
+
+type Direction = [x: number, y: number, z: number];
+
+/** What `testing look` prints. */
+interface Look {
+  hasSound: boolean;
+  pictures: { time: number; points: { yaw: number; pitch: number; shows: Direction }[] }[];
+}
+
+const run = promisify(execFile);
+const root = join(import.meta.dirname, "..");
+const name = "VID_20260704_140322_00_001.insv";
+
+/** The made-up camera's stick points this far to the right in the made-up world. */
+const HEADING = 40;
+
+// The stitcher uses the Mac's own video and graphics, so this can't run on GitHub's Linux runners.
+describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the Mac's stitcher", () => {
+  let folder: string;
+  let testing: string;
+  let app: ReturnType<typeof createApp>;
+
+  beforeAll(async () => {
+    const buildFolder = join(root, "build");
+    const sources = await swiftFilesIn(join(root, "stitcher"));
+    const shared = sources.filter((path) => /(Trailer|Lenses)\.swift$/.test(path));
+    const [stitcher, tool, empty] = await Promise.all([
+      buildSwift("stitcher", sources, buildFolder),
+      buildSwift("testing", [...shared, join(root, "stitcher/testing/main.swift")], buildFolder),
+      folderWith({}),
+    ]);
+    testing = tool;
+    folder = empty;
+    await run(testing, ["make", join(folder, name)]);
+    app = createApp({
+      homeFolder: folder,
+      pageFolder: folder,
+      dataFolder: await folderWith({}),
+      stitcher: macStitcher(() => Promise.resolve(stitcher)),
+    });
+  }, 120_000);
+
+  const request = (path: string, query: Record<string, string>) =>
+    app.request(`http://localhost${path}?${new URLSearchParams(query).toString()}`);
+
+  async function lookFrom(start: number, recording = name): Promise<Look & { startsAt: number; type: string | null }> {
+    const response = await request("/api/video", { folder, recording, start: String(start) });
+    expect(response.status).toBe(200);
+    const video = join(await folderWith({}), "sphere.mp4");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    await writeFile(video, bytes);
+    const { stdout } = await run(testing, ["look", video], { maxBuffer: 64 * 1024 * 1024 });
+    return { ...(JSON.parse(stdout) as Look), startsAt: startOfVideo(bytes), type: response.headers.get("Content-Type") };
+  }
+
+  test("shows a leaning, shaking Recording level and steady, with its sound", { timeout: 60_000 }, async () => {
+    const original = createHash("sha256").update(await readFile(join(folder, name))).digest("hex");
+
+    const { hasSound, pictures, type } = await lookFrom(0);
+
+    expect(hasSound).toBe(true);
+    expect(type).toBe('video/mp4; codecs="avc1.640033,mp4a.40.2"');
+    expect(pictures.length).toBeGreaterThan(110);
+    // Colours are only good for a few degrees, but that error stays the same from picture to picture.
+    const errors = pictures.flatMap(({ points }) =>
+      points.map(({ yaw, pitch, shows }) => angleBetween(shows, toDirection(yaw + HEADING, pitch))),
+    );
+    expect(Math.max(...errors)).toBeLessThan(6);
+    // The made-up camera shakes by 4 degrees. This goes past the limit when the motion is read 16 ms
+    // off (0.53), or when the rows of a picture are taken to be from the same moment (0.28).
+    const heights = (pictures[0]?.points ?? []).map((_, point) =>
+      pictures.map(({ points }) => Math.asin(-(points[point]?.shows[1] ?? NaN)) * DEGREES),
+    );
+    expect(median(heights.map(spread))).toBeLessThan(0.23);
+
+    expect(createHash("sha256").update(await readFile(join(folder, name))).digest("hex")).toBe(original);
+  });
+
+  test("starts at the time it was asked for", { timeout: 60_000 }, async () => {
+    const { pictures, startsAt } = await lookFrom(2.5);
+
+    expect(startsAt).toBeCloseTo(2.5, 1);
+    expect(pictures.length).toBe(45);
+  });
+
+  test("plays a Recording without sound, and doesn't promise any", { timeout: 60_000 }, async () => {
+    await run(testing, ["make", join(folder, "silent.insv"), "silent"]);
+
+    const { hasSound, pictures, type } = await lookFrom(3, "silent.insv");
+
+    expect(hasSound).toBe(false);
+    expect(pictures.length).toBe(30);
+    expect(type).toBe('video/mp4; codecs="avc1.640033"');
+  });
+
+  test("plays a Recording without a directory of records", { timeout: 60_000 }, async () => {
+    await run(testing, ["make", join(folder, "chained.insv"), "chained"]);
+
+    const response = await request("/api/video", { folder, recording: "chained.insv", start: "3" });
+
+    expect(response.status).toBe(200);
+    expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+  });
+
+  test("says why a Recording can't be played", async () => {
+    await writeFile(join(folder, "broken.insv"), "not a video");
+
+    const tooLate = await request("/api/video", { folder, recording: name, start: "60" });
+    const broken = await request("/api/video", { folder, recording: "broken.insv" });
+
+    expect(tooLate.status).toBe(500);
+    expect(await tooLate.json()).toEqual({ error: "The Recording is shorter than that" });
+    expect(await broken.json()).toEqual({ error: "The Recording's camera data is damaged or missing" });
+  });
+});
+
+/** The time of the first picture, which most players hide by starting at zero. The picture track comes first. */
+function startOfVideo(mp4: Buffer): number {
+  const unitsPerSecond = mp4.readUInt32BE(mp4.indexOf("mdhd") + 16);
+  return Number(mp4.readBigUInt64BE(mp4.indexOf("tfdt") + 8)) / unitsPerSecond;
+}
+
+const DEGREES = 180 / Math.PI;
+
+/** In the made-up world, x is to the right, y down and z ahead. */
+function toDirection(yaw: number, pitch: number): Direction {
+  const level = Math.cos(pitch / DEGREES);
+  return [Math.sin(yaw / DEGREES) * level, -Math.sin(pitch / DEGREES), Math.cos(yaw / DEGREES) * level];
+}
+
+function angleBetween(a: Direction, b: Direction): number {
+  return Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) * DEGREES;
+}
+
+const median = (values: number[]) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
+
+/** The standard deviation. */
+function spread(values: number[]): number {
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
+}

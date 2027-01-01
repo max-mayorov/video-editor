@@ -10,20 +10,25 @@ export class LocalAppError extends Error {
   }
 }
 
-async function send<T>(method: string, path: string, query: Record<string, string> = {}, body?: unknown): Promise<T> {
+async function request(path: string, query: Record<string, string>, options: RequestInit): Promise<Response> {
   let response: Response;
   try {
     const search = new URLSearchParams(query).toString();
-    response = await fetch(search ? `${path}?${search}` : path, {
-      method,
-      ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
-    });
-  } catch {
-    throw new Error("The editor isn't running. Start it again with npm start.");
+    response = await fetch(search ? `${path}?${search}` : path, options);
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new Error("The editor isn't running. Start it again with npm start.", { cause: error });
   }
-  const answer: unknown = await response.json();
-  if (!response.ok) throw new LocalAppError((answer as ApiError).error, response.status);
-  return answer as T;
+  if (!response.ok) throw new LocalAppError(((await response.json()) as ApiError).error, response.status);
+  return response;
+}
+
+async function send<T>(method: string, path: string, query: Record<string, string> = {}, body?: unknown): Promise<T> {
+  const response = await request(path, query, {
+    method,
+    ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
+  });
+  return (await response.json()) as T;
 }
 
 export const getFolders = (path: string) => send<FolderListing>("GET", "/api/folders", { path });
@@ -38,6 +43,10 @@ export const createOuting = (setup: OutingSetup) => send<Outing>("POST", "/api/o
 
 export const changeOuting = (id: string, changes: OutingChanges) =>
   send<Outing>("PATCH", `/api/outings/${encodeURIComponent(id)}`, {}, changes);
+
+/** The stitched video of a Recording, from a time in it to its end. */
+export const getVideo = (folder: string, recording: string, start: number, signal: AbortSignal) =>
+  request("/api/video", { folder, recording, start: String(start) }, { signal });
 
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

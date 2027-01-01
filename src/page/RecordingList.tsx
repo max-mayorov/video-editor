@@ -1,10 +1,15 @@
 import { type ReactNode, useEffect, useState } from "react";
-import type { FolderContents } from "../api.ts";
+import type { FolderContents, Recording } from "../api.ts";
 import { formatDate, formatLength } from "./format.ts";
 import { getRecordings, isMissing, messageOf } from "./localApp.ts";
 
 /** `whenMissing` replaces the message when the folder isn't there. */
-export function RecordingList({ folder, whenMissing }: { folder: string; whenMissing: ReactNode }) {
+export function RecordingList(props: {
+  folder: string;
+  whenMissing: ReactNode;
+  onOpen: (recording: Recording) => void;
+}) {
+  const { folder, whenMissing, onOpen } = props;
   const [contents, setContents] = useState<FolderContents | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isFolderMissing, setIsFolderMissing] = useState(false);
@@ -47,7 +52,17 @@ export function RecordingList({ folder, whenMissing }: { folder: string; whenMis
               <tbody>
                 {contents.recordings.map((recording) => (
                   <tr key={recording.name}>
-                    <td>{recording.name}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => {
+                          onOpen(recording);
+                        }}
+                      >
+                        {recording.name}
+                      </button>
+                    </td>
                     <td>{formatDate(recording.recordedAt)}</td>
                     <td className="number">{formatLength(recording.durationSeconds)}</td>
                   </tr>

@@ -3,11 +3,12 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startServer } from "../src/server/startServer.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
+import { noStitcher } from "./standInStitcher.ts";
 
 const pageFolder = join(import.meta.dirname, "../dist");
 
 async function withEditor(home: string, dataFolder: string, use: (url: string) => Promise<void>) {
-  const server = await startServer({ homeFolder: home, dataFolder, pageFolder, port: 0 });
+  const server = await startServer({ homeFolder: home, dataFolder, pageFolder, stitcher: noStitcher, port: 0 });
   try {
     await use(server.url);
   } finally {

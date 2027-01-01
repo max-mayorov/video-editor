@@ -1,8 +1,12 @@
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { access } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { Readable } from "node:stream";
 import type { ApiError, FolderContents, FolderListing, Outing } from "../api.ts";
 import { InvalidSetup, OutingStore } from "../outings/outingStore.ts";
 import { listRecordings } from "../recordings/listRecordings.ts";
+import { type Stitcher, StitchingError } from "../stitching/stitcher.ts";
 import { listFolders, resolveFolder } from "./folders.ts";
 
 export interface AppOptions {
@@ -10,13 +14,14 @@ export interface AppOptions {
   homeFolder: string;
   /** The built browser page. */
   pageFolder: string;
+  stitcher: Stitcher;
   /** Where the editor keeps what it saves, such as Outings. Never inside a folder of Recordings. */
   dataFolder: string;
 }
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
-export function createApp({ homeFolder, pageFolder, dataFolder }: AppOptions): Hono {
+export function createApp({ homeFolder, pageFolder, dataFolder, stitcher }: AppOptions): Hono {
   const app = new Hono();
   const outings = new OutingStore(dataFolder);
 
@@ -45,6 +50,23 @@ export function createApp({ homeFolder, pageFolder, dataFolder }: AppOptions): H
     return c.json<FolderContents>(await listRecordings(resolveFolder(folder, homeFolder)));
   });
 
+  app.get("/api/video", async (c) => {
+    const { folder, recording } = c.req.query();
+    const start = Number(c.req.query("start") ?? 0);
+    if (!folder || !recording || basename(recording) !== recording || !(start >= 0 && start < Infinity)) {
+      return c.json<ApiError>({ error: "No Recording was chosen" }, 400);
+    }
+    const path = join(resolveFolder(folder, homeFolder), recording);
+    await access(path);
+    const { type, video } = await stitcher.stitch(path, start);
+    c.req.raw.signal.addEventListener("abort", () => video.destroy());
+    if (c.req.raw.signal.aborted) video.destroy();
+    return c.body(Readable.toWeb(video) as ReadableStream<Uint8Array<ArrayBuffer>>, 200, {
+      "Content-Type": type,
+      "Cache-Control": "no-store",
+    });
+  });
+
   app.get("/api/outings", async (c) => c.json<Outing[]>(await outings.list()));
 
   app.post("/api/outings", async (c) => {
@@ -66,9 +88,10 @@ export function createApp({ homeFolder, pageFolder, dataFolder }: AppOptions): H
   app.use(serveStatic({ root: pageFolder }));
 
   app.onError((error, c) => {
+    if (error instanceof StitchingError) return c.json<ApiError>({ error: error.message }, 500);
     if (error instanceof InvalidSetup) return c.json<ApiError>({ error: error.message }, 400);
     const code = "code" in error ? error.code : undefined;
-    if (code === "ENOENT") return c.json<ApiError>({ error: "This folder doesn't exist" }, 404);
+    if (code === "ENOENT") return c.json<ApiError>({ error: missing(c.req.path) }, 404);
     if (code === "ENOTDIR") return c.json<ApiError>({ error: "This is not a folder" }, 400);
     if (code === "EACCES" || code === "EPERM") {
       return c.json<ApiError>({ error: "The editor isn't allowed to read this folder" }, 403);
@@ -78,6 +101,10 @@ export function createApp({ homeFolder, pageFolder, dataFolder }: AppOptions): H
   });
 
   return app;
+}
+
+function missing(requestPath: string): string {
+  return requestPath === "/api/video" ? "This Recording isn't there any more" : "This folder doesn't exist";
 }
 
 const NO_SUCH_OUTING = "This Outing doesn't exist";

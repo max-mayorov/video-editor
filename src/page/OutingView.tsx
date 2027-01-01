@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import type { Outing } from "../api.ts";
+import type { Outing, Recording } from "../api.ts";
 import { FolderPicker } from "./FolderPicker.tsx";
 import { formatLength, languageName } from "./format.ts";
 import { changeOuting, getOuting, messageOf } from "./localApp.ts";
 import { RecordingList } from "./RecordingList.tsx";
+import { RecordingPlayer } from "./RecordingPlayer.tsx";
 import { minutesOf, secondsOf, TargetLengthField } from "./TargetLengthField.tsx";
 
 export function OutingView({ id, onClose }: { id: string; onClose: () => void }) {
   const [outing, setOuting] = useState<Outing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPickingFolder, setIsPickingFolder] = useState(false);
+  const [playing, setPlaying] = useState<Recording | null>(null);
 
   useEffect(() => {
     let isCurrent = true;
@@ -39,6 +41,18 @@ export function OutingView({ id, onClose }: { id: string; onClose: () => void })
         {back}
         {error === null ? <p>Opening the Outing…</p> : <p role="alert">{error}</p>}
       </section>
+    );
+  }
+
+  if (playing !== null) {
+    return (
+      <RecordingPlayer
+        folder={outing.folder}
+        recording={playing}
+        onClose={() => {
+          setPlaying(null);
+        }}
+      />
     );
   }
 
@@ -91,6 +105,7 @@ export function OutingView({ id, onClose }: { id: string; onClose: () => void })
       <RecordingList
         key={outing.folder}
         folder={outing.folder}
+        onOpen={setPlaying}
         whenMissing={
           <div role="alert">
             <p>
