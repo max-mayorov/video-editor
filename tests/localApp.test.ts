@@ -8,7 +8,7 @@ import { folderWith, insvFile } from "./generatedFiles.ts";
 import { noStitcher, standInStitcher } from "./standInStitcher.ts";
 
 async function request(homeFolder: string, path: string, query: Record<string, string> = {}) {
-  const app = createApp({ homeFolder, pageFolder: homeFolder, stitcher: noStitcher });
+  const app = createApp({ homeFolder, pageFolder: homeFolder, dataFolder: await folderWith({}), stitcher: noStitcher });
   const response = await app.request(`http://localhost${path}?${new URLSearchParams(query).toString()}`);
   return { status: response.status, body: (await response.json()) as unknown };
 }
@@ -145,7 +145,7 @@ test("explains why a folder can't be opened", async () => {
 test("answers with the stitched video of a Recording, from the time that was asked for", async () => {
   const folder = await folderWith({ "a.insv": insvFile() });
   const stitcher = standInStitcher({ type: "video/mp4", video: Buffer.from("a video") });
-  const app = createApp({ homeFolder: folder, pageFolder: folder, stitcher });
+  const app = createApp({ homeFolder: folder, pageFolder: folder, dataFolder: await folderWith({}), stitcher });
 
   const response = await app.request("http://localhost/api/video?folder=~&recording=a.insv&start=12.5");
 
@@ -167,7 +167,7 @@ test.each([
 
 test("can only be reached from the computer it runs on", async () => {
   const home = await folderWith({});
-  const server = await startServer({ homeFolder: home, pageFolder: home, stitcher: noStitcher, port: 0 });
+  const server = await startServer({ homeFolder: home, pageFolder: home, dataFolder: await folderWith({}), stitcher: noStitcher, port: 0 });
   try {
     expect(server.address.address).toBe("127.0.0.1");
     expect((await fetch(`${server.url}/api/folders`)).status).toBe(200);
@@ -175,7 +175,7 @@ test("can only be reached from the computer it runs on", async () => {
     await server.close();
   }
 
-  const app = createApp({ homeFolder: home, pageFolder: home, stitcher: noStitcher });
+  const app = createApp({ homeFolder: home, pageFolder: home, dataFolder: await folderWith({}), stitcher: noStitcher });
   const disguised = await app.request("http://attacker.example/api/folders");
   expect(disguised.status).toBe(403);
 });

@@ -42,7 +42,12 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the 
     testing = tool;
     folder = empty;
     await run(testing, ["make", join(folder, name)]);
-    app = createApp({ homeFolder: folder, pageFolder: folder, stitcher: macStitcher(() => Promise.resolve(stitcher)) });
+    app = createApp({
+      homeFolder: folder,
+      pageFolder: folder,
+      dataFolder: await folderWith({}),
+      stitcher: macStitcher(() => Promise.resolve(stitcher)),
+    });
   }, 120_000);
 
   const request = (path: string, query: Record<string, string>) =>

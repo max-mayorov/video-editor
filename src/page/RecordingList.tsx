@@ -1,16 +1,18 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { FolderContents, Recording } from "../api.ts";
 import { formatDate, formatLength } from "./format.ts";
-import { getRecordings, messageOf } from "./localApp.ts";
+import { getRecordings, isMissing, messageOf } from "./localApp.ts";
 
+/** `whenMissing` replaces the message when the folder isn't there. */
 export function RecordingList(props: {
   folder: string;
-  onChangeFolder: () => void;
+  whenMissing: ReactNode;
   onOpen: (recording: Recording) => void;
 }) {
-  const { folder, onChangeFolder, onOpen } = props;
+  const { folder, whenMissing, onOpen } = props;
   const [contents, setContents] = useState<FolderContents | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isFolderMissing, setIsFolderMissing] = useState(false);
 
   useEffect(() => {
     let isCurrent = true;
@@ -19,7 +21,9 @@ export function RecordingList(props: {
         if (isCurrent) setContents(found);
       },
       (error: unknown) => {
-        if (isCurrent) setError(messageOf(error));
+        if (!isCurrent) return;
+        setError(messageOf(error));
+        setIsFolderMissing(isMissing(error));
       },
     );
     return () => {
@@ -29,13 +33,7 @@ export function RecordingList(props: {
 
   return (
     <section>
-      <p>
-        <button type="button" onClick={onChangeFolder}>
-          Pick another folder
-        </button>{" "}
-        <span className="muted">{folder}</span>
-      </p>
-      {error !== null && <p role="alert">{error}</p>}
+      {isFolderMissing ? whenMissing : error !== null && <p role="alert">{error}</p>}
       {contents === null && error === null && <p>Looking for Recordings…</p>}
       {contents && (
         <>

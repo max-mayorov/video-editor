@@ -111,7 +111,7 @@ export function RecordingPlayer(props: { folder: string; recording: Recording; o
     <section aria-label={name}>
       <p>
         <button type="button" onClick={onClose}>
-          Back to the Recordings
+          ← Back to the Outing
         </button>{" "}
         <span className="muted">{name}</span>
       </p>

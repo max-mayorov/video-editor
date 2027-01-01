@@ -35,3 +35,56 @@ export interface FolderListing {
 export interface ApiError {
   error: string;
 }
+
+/** The languages that speech in an Outing can be transcribed in, by their two-letter code. */
+export const SPOKEN_LANGUAGES = [
+  { code: "ar", name: "Arabic" },
+  { code: "zh", name: "Chinese" },
+  { code: "cs", name: "Czech" },
+  { code: "da", name: "Danish" },
+  { code: "nl", name: "Dutch" },
+  { code: "en", name: "English" },
+  { code: "fi", name: "Finnish" },
+  { code: "fr", name: "French" },
+  { code: "de", name: "German" },
+  { code: "el", name: "Greek" },
+  { code: "hi", name: "Hindi" },
+  { code: "hu", name: "Hungarian" },
+  { code: "it", name: "Italian" },
+  { code: "ja", name: "Japanese" },
+  { code: "ko", name: "Korean" },
+  { code: "no", name: "Norwegian" },
+  { code: "pl", name: "Polish" },
+  { code: "pt", name: "Portuguese" },
+  { code: "ro", name: "Romanian" },
+  { code: "ru", name: "Russian" },
+  { code: "es", name: "Spanish" },
+  { code: "sv", name: "Swedish" },
+  { code: "tr", name: "Turkish" },
+  { code: "uk", name: "Ukrainian" },
+] as const;
+
+export type SpokenLanguage = (typeof SPOKEN_LANGUAGES)[number]["code"];
+
+/** The longest Target Length, far beyond the few minutes that Finished Videos are meant to be. */
+export const MAX_TARGET_LENGTH_SECONDS = 2 * 60 * 60;
+
+/** What the user chooses when setting up an Outing. POST /api/outings makes an Outing from it. */
+export interface OutingSetup {
+  /** Where the Outing's Recordings are. */
+  folder: string;
+  language: SpokenLanguage;
+  targetLengthSeconds: number;
+}
+
+/** PATCH /api/outings/:id changes these. */
+export type OutingChanges = Partial<Pick<OutingSetup, "folder" | "targetLengthSeconds">>;
+
+/** GET /api/outings lists them, newest first. GET /api/outings/:id opens one. */
+export interface Outing extends OutingSetup {
+  id: string;
+  /** The name of the Outing's folder. */
+  name: string;
+  /** When the Outing was set up, as an ISO 8601 time. */
+  createdAt: string;
+}

@@ -1,28 +1,57 @@
-import type { ApiError, FolderContents, FolderListing } from "../api.ts";
+import type { ApiError, FolderContents, FolderListing, Outing, OutingChanges, OutingSetup } from "../api.ts";
 
-async function request(path: string, query: Record<string, string>, signal?: AbortSignal): Promise<Response> {
+/** What the local app refused, with its message for the user. */
+export class LocalAppError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request(path: string, query: Record<string, string>, options: RequestInit): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(`${path}?${new URLSearchParams(query).toString()}`, signal ? { signal } : {});
+    const search = new URLSearchParams(query).toString();
+    response = await fetch(search ? `${path}?${search}` : path, options);
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (options.signal?.aborted) throw error;
     throw new Error("The editor isn't running. Start it again with npm start.", { cause: error });
   }
-  if (!response.ok) throw new Error(((await response.json()) as ApiError).error);
+  if (!response.ok) throw new LocalAppError(((await response.json()) as ApiError).error, response.status);
   return response;
 }
 
-const get = async <T>(path: string, query: Record<string, string>) =>
-  (await (await request(path, query)).json()) as T;
+async function send<T>(method: string, path: string, query: Record<string, string> = {}, body?: unknown): Promise<T> {
+  const response = await request(path, query, {
+    method,
+    ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
+  });
+  return (await response.json()) as T;
+}
 
-export const getFolders = (path: string) => get<FolderListing>("/api/folders", { path });
+export const getFolders = (path: string) => send<FolderListing>("GET", "/api/folders", { path });
 
-export const getRecordings = (folder: string) => get<FolderContents>("/api/recordings", { folder });
+export const getRecordings = (folder: string) => send<FolderContents>("GET", "/api/recordings", { folder });
+
+export const getOutings = () => send<Outing[]>("GET", "/api/outings");
+
+export const getOuting = (id: string) => send<Outing>("GET", `/api/outings/${encodeURIComponent(id)}`);
+
+export const createOuting = (setup: OutingSetup) => send<Outing>("POST", "/api/outings", {}, setup);
+
+export const changeOuting = (id: string, changes: OutingChanges) =>
+  send<Outing>("PATCH", `/api/outings/${encodeURIComponent(id)}`, {}, changes);
 
 /** The stitched video of a Recording, from a time in it to its end. */
 export const getVideo = (folder: string, recording: string, start: number, signal: AbortSignal) =>
-  request("/api/video", { folder, recording, start: String(start) }, signal);
+  request("/api/video", { folder, recording, start: String(start) }, { signal });
 
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export function isMissing(error: unknown): boolean {
+  return error instanceof LocalAppError && error.status === 404;
 }

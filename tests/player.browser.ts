@@ -72,11 +72,15 @@ async function openRecording(page: Page, folder: string, stitcher: ReturnType<ty
   const server = await startServer({
     homeFolder: folder,
     pageFolder: join(import.meta.dirname, "../dist"),
+    dataFolder: await folderWith({}),
     stitcher,
     port: 0,
   });
   await page.goto(server.url);
+  await page.getByRole("button", { name: "Start a new Outing" }).click();
   await page.getByRole("button", { name: "Use this folder" }).click();
+  await page.getByLabel("Spoken language").selectOption({ label: "German" });
+  await page.getByRole("button", { name: "Save the Outing" }).click();
   await page.getByRole("button", { name }).click();
   return server;
 }
@@ -116,7 +120,7 @@ test("the user plays a Recording and looks around", async ({ page }) => {
     await page.getByRole("button", { name: "Pause" }).click();
     await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
 
-    await page.getByRole("button", { name: "Back to the Recordings" }).click();
+    await page.getByRole("button", { name: "Back to the Outing" }).click();
     await expect(page.getByRole("table", { name: "Recordings" })).toBeVisible();
     await expect.poll(stitcher.running).toBe(0);
     expect(stitcher.requests).toEqual([{ recordingPath: join(folder, name), startSeconds: 0 }]);
