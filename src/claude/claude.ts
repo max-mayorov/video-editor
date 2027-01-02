@@ -16,9 +16,10 @@ export interface Claude {
 
   /**
    * Waits until every request of the batch is done, which can take hours, and gives their answers in any order. It keeps
-   * waiting while Claude can't be reached, and can be asked again after a restart. Aborting the signal stops the waiting, which then throws some error.
+   * waiting while Claude can't be reached, and can be asked again after a restart. Gives null when Claude doesn't have
+   * the batch or its answers any more. Aborting the signal stops the waiting, which then throws some error.
    */
-  results(batchId: string, signal: AbortSignal): Promise<MessageBatchIndividualResponse[]>;
+  results(batchId: string, signal: AbortSignal): Promise<MessageBatchIndividualResponse[] | null>;
 }
 
 export interface ClaudeRequest {

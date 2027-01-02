@@ -152,10 +152,15 @@ export class Analyses {
     return stills.flat();
   }
 
-  /** By the names of the Recordings, in their order, what changes when another file gets the same name. */
-  async versions(outingId: string): Promise<Map<string, string>> {
+  /** By the names of the Recordings, in their order. Another file with the same name has another version. */
+  async files(outingId: string): Promise<Map<string, { version: string; durationSeconds: number }>> {
     const recordings = (await this.read(outingId))?.recordings ?? [];
-    return new Map(recordings.map(({ name, sizeBytes, durationSeconds }) => [name, `${sizeBytes} ${durationSeconds}`]));
+    return new Map(
+      recordings.map(({ name, sizeBytes, durationSeconds }) => [
+        name,
+        { version: `${sizeBytes} ${durationSeconds}`, durationSeconds },
+      ]),
+    );
   }
 
   /** The JPEG of a still, or null when there is no such still. */

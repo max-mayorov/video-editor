@@ -561,3 +561,99 @@ test("looks again at a Recording that was replaced by another file, and drops it
   const { proposals } = await app.reaches(id, { state: "finished", estimate: { stillsLeft: 15 } });
   expect(proposals).toEqual([]);
 });
+
+test("checks Moments from the whole Outing when more are equally promising than can be checked", async () => {
+  const sights = Array.from({ length: 77 }, (_, minute): Sight => ({
+    ...lake,
+    from: minute * 60,
+    to: minute * 60 + 10,
+    subject: `Sight ${minute}`,
+  }));
+  const app = await startApp(await newDataFolder(), standInClaude({ answer: seeing(sights) }));
+  const id = await app.analysed(await folderWith({ [first]: insvFile({ durationSeconds: 77 * 60 }) }));
+  await app.agree(id);
+
+  const { proposals } = await app.reaches(id, { state: "finished" });
+  expect(proposals.length).toBeLessThan(77);
+  expect(proposals[0]?.startSeconds).toBe(0);
+  expect(proposals.at(-1)?.startSeconds).toBe(76 * 60);
+  const gaps = proposals.slice(1).map(({ startSeconds }, index) => startSeconds - (proposals[index]?.startSeconds ?? 0));
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(4 * 60);
+}, 30_000);
+
+test("keeps the start and the end of a long Moment", async () => {
+  const ridge: Sight = { ...lake, from: 60, to: 160, subject: "Along the ridge" };
+  const app = await startApp(await newDataFolder(), standInClaude({ answer: seeing([ridge]) }));
+  const id = await app.analysed(await folderWith({ [first]: insvFile({ durationSeconds: 300 }) }));
+  await app.agree(id);
+
+  await app.reaches(id, { state: "finished", proposals: [{ startSeconds: 60, endSeconds: 162 }] });
+});
+
+test("makes a Moment that goes on in the next Recording one Proposal for each, and ends none after its Recording", async () => {
+  const claude = standInClaude({
+    answer: (_model, shown) => [
+      { first: shown.length - 3, last: shown.length, subject: "The descent", kind: "action", x: 0.5, y: 0.5, interest: 9 },
+    ],
+  });
+  const app = await startApp(await newDataFolder(), claude);
+  const folder = await folderWith({ [first]: insvFile({ durationSeconds: 9 }), [second]: insvFile({ durationSeconds: 3 }) });
+  const id = await app.analysed(folder);
+  await app.agree(id);
+
+  await app.reaches(id, {
+    state: "finished",
+    proposals: [
+      { recording: first, endSeconds: 9 },
+      { recording: second, startSeconds: 0, endSeconds: 3 },
+    ],
+  });
+});
+
+test("looks at the stills again when Claude doesn't have the answers any more, and keeps counting the lost ones", async () => {
+  const options: StandInOptions = { answer: seeing([lake]), isForgetful: true };
+  const app = await startApp(await newDataFolder(), standInClaude(options));
+  const id = await app.analysed(await twoRecordings());
+  await app.agree(id);
+  const { spentUsd } = await app.reaches(id, { state: "failed", estimate: { stillsLeft: 15 } });
+  expect(spentUsd).toBeGreaterThan(0);
+
+  options.isForgetful = false;
+  await app.agree(id);
+  const finished = await app.reaches(id, { state: "finished", proposals: [{ subject: "The lake below the pass" }] });
+  expect(finished.spentUsd).toBeGreaterThan(spentUsd);
+});
+
+test("offers stills that couldn't be read at first, also between others that Claude looked at", async () => {
+  const stills = { unreadable: [6, 8, 10] };
+  const claude = standInClaude({ answer: seeing([{ ...lake, from: 8, to: 8 }]) });
+  const app = await startApp(await newDataFolder(), claude, standInStills(stills));
+  const id = await app.analysed(await folderWith({ [first]: insvFile({ durationSeconds: 20 }) }));
+  await app.agree(id);
+  await app.reaches(id, { state: "finished", proposals: [], estimate: null });
+
+  stills.unreadable = [];
+  await app.analyse(id);
+  await app.reaches(id, { state: "finished", estimate: { stillsSent: 3, stillsLeft: 3 } });
+  await app.agree(id);
+  await app.reaches(id, { state: "finished", proposals: [{ startSeconds: 8, endSeconds: 10 }] });
+});
+
+test("keeps what it found when the Outing is analysed again before it is checked", async () => {
+  const folder = await twoRecordings();
+  let isAnalysing = false;
+  const claude = standInClaude({
+    answer: (model, shown) => {
+      if (model === "claude-haiku-5-5" && !isAnalysing) {
+        isAnalysing = true;
+        void writeFile(join(folder, second), insvFile({ durationSeconds: 30 })).then(() => app.startAnalysis(id));
+      }
+      return seeing([lake])(model, shown);
+    },
+  });
+  const app = await startApp(await newDataFolder(), claude);
+  const id = await app.analysed(folder);
+  await app.agree(id);
+
+  await app.reaches(id, { state: "finished", proposals: [{ subject: "The lake below the pass" }] });
+});

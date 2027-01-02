@@ -118,3 +118,52 @@ test("stops waiting for a batch when waiting can't help", async () => {
   });
   expect(received).toHaveLength(1);
 });
+
+test("knows that a batch wasn't taken when the app stops between two tries", async () => {
+  answers = [fails(429)];
+  const patient = claudeOnThisMac({ msBetweenLooks: 60_000 });
+  const control = new AbortController();
+  const error = errorOf(patient.submit(requests, control.signal));
+  await vi.waitFor(() => {
+    expect(received).toHaveLength(1);
+  });
+  // Otherwise the app would stop while the answer is still on its way.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  control.abort();
+
+  expect(await error).toBeInstanceOf(NotSentError);
+});
+
+test("sends a batch only once when the network goes away after it was sent", async () => {
+  answers = [hangsUp];
+  const fetchOnThisComputer = globalThis.fetch;
+  vi.stubGlobal("fetch", async (...request: Parameters<typeof fetch>) =>
+    fetchOnThisComputer(...request).catch(() => {
+      const cause = Object.assign(new Error("read EHOSTUNREACH"), { code: "EHOSTUNREACH", syscall: "read" });
+      throw new TypeError("fetch failed", { cause });
+    }),
+  );
+  claude = claudeOnThisMac({ msBetweenLooks: 1 });
+
+  expect(await errorOf(submit())).not.toBeInstanceOf(NotSentError);
+  vi.unstubAllGlobals();
+  expect(received).toHaveLength(1);
+});
+
+test.each([
+  ["the batch", [fails(404)]],
+  ["its answers", [says(200, { id: "msgbatch_1", processing_status: "ended", results_url: null })]],
+] as [string, Answer[]][])("says so when Claude doesn't have %s any more", async (_name, given) => {
+  answers = given;
+
+  expect(await claude.results("msgbatch_1", new AbortController().signal)).toBeNull();
+});
+
+test("says what to do when there is no key", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+  claude = claudeOnThisMac({ msBetweenLooks: 1 });
+
+  expect(await claude.problem()).toContain("has no Claude API key");
+  expect(await errorOf(submit())).toBeInstanceOf(NotSentError);
+  expect(received).toEqual([]);
+});

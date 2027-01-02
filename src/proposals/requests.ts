@@ -15,14 +15,18 @@ export interface StillRef {
   seconds: number;
 }
 
-/** A Moment that Claude found, before it becomes a Proposal. */
-export interface FoundMoment {
-  id: string;
+/** A part of a Recording, by the times of its first and last still. */
+export interface Stretch {
   recording: string;
+  /** As in `StillRef`. */
   version: string;
-  /** The times of its first and last still. */
   firstSeconds: number;
   lastSeconds: number;
+}
+
+/** A Moment that Claude found, before it becomes a Proposal. */
+export interface FoundMoment extends Stretch {
+  id: string;
   subject: string;
   kind: MomentKind;
   /** Where the Subject is in the still, from 0 to 1, from the left and from the top. */
@@ -70,8 +74,8 @@ list when nothing is worth showing.`;
 
 const FIRST_PASS_TASK = "Find the Moments in these stills.";
 
-const SHORTLIST_TASK = `A quicker model found the Moments below. Check each one against its stills, which are closer \
-together. Give only those worth showing, with their Subject, kind, first and last still and place corrected where \
+const SHORTLIST_TASK = `A quicker model found the Moments below. Check each one against its stills, which go from \
+just before it to just after it, with gaps when it is long. Give only those worth showing, with their Subject, kind, first and last still and place corrected where \
 needed. When a Moment has two Subjects worth showing, give two Moments.`;
 
 const SCHEMA = {
@@ -169,26 +173,31 @@ export function foundIn(message: Message, stills: StillRef[]): FoundMoment[] {
   return (answer.moments as unknown[]).flatMap((moment): FoundMoment[] => {
     if (!isRecord(moment)) return [];
     const { first, last, subject, kind, x, y, interest } = moment;
-    const from = typeof first === "number" ? stills[first - 1] : undefined;
-    const to = typeof last === "number" ? stills[last - 1] : undefined;
-    if (!from || !to || from.recording !== to.recording || to.seconds < from.seconds) return [];
+    if (typeof first !== "number" || typeof last !== "number" || !stills[first - 1] || !stills[last - 1]) return [];
     if (typeof subject !== "string" || subject.trim() === "") return [];
     const knownKind = MOMENT_KINDS.find((known) => known === kind);
     if (!knownKind) return [];
-    return [
-      {
-        id: randomUUID(),
-        recording: from.recording,
-        version: from.version,
-        firstSeconds: from.seconds,
-        lastSeconds: to.seconds,
-        subject: subject.trim().slice(0, 200),
-        kind: knownKind,
-        x: between(0, 1, x, 0.5),
-        y: between(0, 1, y, 0.5),
-        interest: between(1, 10, interest, 5),
-      },
-    ];
+    return perRecording(stills.slice(first - 1, last)).map((stretch) => ({
+      id: randomUUID(),
+      ...stretch,
+      subject: subject.trim().slice(0, 200),
+      kind: knownKind,
+      x: between(0, 1, x, 0.5),
+      y: between(0, 1, y, 0.5),
+      interest: between(1, 10, interest, 5),
+    }));
+  });
+}
+
+/** The camera can have started another Recording during a Moment, which then becomes one for each. */
+function perRecording(stills: StillRef[]): Stretch[] {
+  const names = [...new Set(stills.map(({ recording }) => recording))];
+  return names.flatMap((name): Stretch[] => {
+    const own = stills.filter(({ recording }) => recording === name);
+    const [from] = own;
+    const to = own.at(-1);
+    if (!from || !to || to.seconds < from.seconds) return [];
+    return [{ recording: name, version: from.version, firstSeconds: from.seconds, lastSeconds: to.seconds }];
   });
 }
 

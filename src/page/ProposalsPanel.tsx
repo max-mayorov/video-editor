@@ -5,8 +5,8 @@ import { getProposing, messageOf, startProposing } from "./localApp.ts";
 
 const REFRESH_MS = 2000;
 
-/** Also once it has finished, because a new analysis can add stills. */
-const REFRESH_FINISHED_MS = 10_000;
+/** While nothing is under way, because a new analysis can add stills, and Claude can be reached again. */
+const REFRESH_SETTLED_MS = 10_000;
 
 const KIND_NAMES: Record<Proposal["kind"], string> = {
   scenery: "Scenery",
@@ -21,6 +21,7 @@ const KIND_NAMES: Record<Proposal["kind"], string> = {
 export function ProposalsPanel({ outingId }: { outingId: string }) {
   const [proposing, setProposing] = useState<Proposing | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
 
   useEffect(() => {
@@ -35,8 +36,7 @@ export function ProposalsPanel({ outingId }: { outingId: string }) {
         if (!isCurrent) return;
         setProposing(found);
         setError(null);
-        if (found.state === "failed" || found.state === "not started") return;
-        if (found.state === "finished") wait = REFRESH_FINISHED_MS;
+        if (["not started", "finished", "failed"].includes(found.state)) wait = REFRESH_SETTLED_MS;
       } catch (error) {
         if (!isCurrent) return;
         setError(messageOf(error));
@@ -52,10 +52,10 @@ export function ProposalsPanel({ outingId }: { outingId: string }) {
 
   const start = (agreedUsd: number | null) => {
     setIsBusy(true);
-    setError(null);
+    setStartError(null);
     startProposing(outingId, agreedUsd)
       .then(setProposing, (error: unknown) => {
-        setError(messageOf(error));
+        setStartError(messageOf(error));
       })
       .finally(() => {
         setIsBusy(false);
@@ -66,6 +66,7 @@ export function ProposalsPanel({ outingId }: { outingId: string }) {
     <section aria-label="Moments">
       <h2>Moments</h2>
       {error !== null && <p role="alert">{error}</p>}
+      {startError !== null && <p role="alert">{startError}</p>}
       {proposing !== null && <Content proposing={proposing} isBusy={isBusy} onStart={start} />}
     </section>
   );
@@ -163,7 +164,8 @@ function Content({
 /** What Claude would look at, and what that costs. */
 function explain({ stillsSent, stillsLeft, mostUsd }: CostEstimate, capUsd: number): string {
   if (mostUsd === 0) {
-    return `What is left of the €${capUsd} for this Outing isn’t enough to look at the ${countOfStills(stillsLeft)} left.`;
+    const what = stillsLeft === 0 ? "check the Moments it found" : `look at the ${countOfStills(stillsLeft)} left`;
+    return `What is left of the €${capUsd} for this Outing isn’t enough for Claude to ${what}.`;
   }
   const what =
     stillsSent === 0

@@ -94,8 +94,8 @@ export interface Proposing {
   claudeProblem: string | null;
   /**
    * What it will cost to look at the stills that Claude hasn't looked at yet: all of them before it starts, those that
-   * are left after it failed, and those that were added after it finished. Null when nothing is left to look at, and
-   * while it is under way.
+   * are left after it failed, and those that were added after it finished. After a failure it can also be only for
+   * checking the Moments that were found. Null when nothing of that is left, and while it is under way.
    */
   estimate: CostEstimate | null;
   /** What has been spent on this Outing so far, counting requests whose cost isn't known yet as the most they can cost. */
@@ -113,7 +113,7 @@ export interface CostEstimate {
   stillsSent: number;
   /** The stills that Claude hasn't looked at yet. */
   stillsLeft: number;
-  /** The most it can cost. Usually it costs less. */
+  /** The most it can cost. Usually it costs less. 0 when what is left of the cap isn't enough to go on. */
   mostUsd: number;
 }
 

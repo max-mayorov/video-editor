@@ -40,6 +40,8 @@ export interface StandInOptions {
   failure?: Error;
   /** Stops the answers to requests that show this still for another reason than being done. */
   interrupted?: { still: ShownStill; reason: NonNullable<Message["stop_reason"]> };
+  /** Doesn't have any batch any more, like Claude after some weeks. */
+  isForgetful?: boolean;
   /** What the answers say instead of a list of Moments. */
   text?: string;
 }
@@ -67,6 +69,7 @@ export function standInClaude(options: StandInOptions = {}): StandInClaude {
       if (!batch || !options.answer) throw new Error(`There is no batch ${batchId}`);
       if (options.isSlow) await untilAborted(signal);
       signal.throwIfAborted();
+      if (options.isForgetful) return null;
       const { answer } = options;
       return batch.requests.map(({ customId, params }): MessageBatchIndividualResponse => {
         if (options.isOverloaded) {

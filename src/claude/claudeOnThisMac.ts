@@ -15,8 +15,11 @@ const MOST_TRIES_TO_SEND = 5;
 const NO_KEY =
   "The editor has no Claude API key. Set ANTHROPIC_API_KEY, or sign in with “ant auth login”, then start the editor again.";
 
-/** The connection was never made, so nothing can have arrived. */
-const NEVER_CONNECTED = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"]);
+/** When one of these fails, the connection was never made, so nothing can have arrived. */
+const CONNECTING = new Set(["getaddrinfo", "connect"]);
+
+/** The app stopped during a pause between two tries, so nothing was under way. */
+class StoppedWaiting extends Error {}
 
 /**
  * The real Claude API, with the key that the official SDK finds on this Mac: ANTHROPIC_API_KEY, or the sign-in of
@@ -30,22 +33,24 @@ export function claudeOnThisMac({ msBetweenLooks = MS_BETWEEN_LOOKS } = {}): Cla
       client ??= new Anthropic({ logLevel: "off" });
       return client;
     } catch {
-      throw new NotSentError(NO_KEY);
+      throw new ClaudeError(NO_KEY);
     }
   };
-  /** Tries again after growing pauses, as long as `isPassing` says that waiting can help. */
+  /** Tries again after growing pauses, as long as `canRetry` says so. Otherwise throws what went wrong. */
   const patiently = async <T>(
     work: () => Promise<T>,
-    isPassing: (error: unknown, tries: number) => boolean,
+    canRetry: (error: unknown, tries: number) => boolean,
     signal: AbortSignal,
   ): Promise<T> => {
     for (let tries = 1; ; tries += 1) {
       try {
         return await work();
       } catch (error) {
-        signal.throwIfAborted();
-        if (!isPassing(error, tries)) throw explained(error);
-        await setTimeout(msBetweenLooks * Math.min(2 ** (tries - 1), LONGEST_PAUSE), undefined, { signal });
+        if (signal.aborted || !canRetry(error, tries)) throw error;
+        const pause = msBetweenLooks * Math.min(2 ** (tries - 1), LONGEST_PAUSE);
+        await setTimeout(pause, undefined, { signal }).catch(() => {
+          throw new StoppedWaiting();
+        });
       }
     }
   };
@@ -65,53 +70,79 @@ export function claudeOnThisMac({ msBetweenLooks = MS_BETWEEN_LOOKS } = {}): Cla
     },
 
     async submit(requests, signal) {
-      const batch = await patiently(
-        () =>
-          clientOrProblem().messages.batches.create(
-            { requests: requests.map(({ customId, params }) => ({ custom_id: customId, params })) },
-            // The SDK would also send it again when the first one may have arrived, and both would be billed.
-            { signal, maxRetries: 0 },
-          ),
-        (error, tries) => tries < MOST_TRIES_TO_SEND && (statusOf(error) === 429 || isNeverConnected(error)),
-        signal,
-      );
-      return batch.id;
+      try {
+        const batch = await patiently(
+          () =>
+            clientOrProblem().messages.batches.create(
+              { requests: requests.map(({ customId, params }) => ({ custom_id: customId, params })) },
+              // The SDK would also send it again when the first one may have arrived, and both would be billed.
+              { signal, maxRetries: 0 },
+            ),
+          (error, tries) => tries < MOST_TRIES_TO_SEND && (statusOf(error) === 429 || isNeverConnected(error)),
+          signal,
+        );
+        return batch.id;
+      } catch (error) {
+        const reason = explained(error);
+        if (isSurelyNotTaken(error)) throw new NotSentError(reason instanceof Error ? reason.message : NO_KEY);
+        throw reason;
+      }
     },
 
     async results(batchId, signal) {
       // Each look starts its own pauses again, so that one bad minute doesn't slow down the whole night.
       const look = <T>(work: () => Promise<T>) => patiently(work, isPassing, signal);
-      const { batches } = clientOrProblem().messages;
-      while ((await look(() => batches.retrieve(batchId, {}, { signal }))).processing_status !== "ended") {
-        await setTimeout(msBetweenLooks, undefined, { signal });
+      try {
+        const { batches } = clientOrProblem().messages;
+        let batch = await look(() => batches.retrieve(batchId, {}, { signal }));
+        while (batch.processing_status !== "ended") {
+          await setTimeout(msBetweenLooks, undefined, { signal });
+          batch = await look(() => batches.retrieve(batchId, {}, { signal }));
+        }
+        if (batch.results_url === null) return null;
+        return await look(async () => {
+          const results = [];
+          for await (const result of await batches.results(batchId, {}, { signal })) results.push(result);
+          return results;
+        });
+      } catch (error) {
+        if (statusOf(error) === 404) return null;
+        throw explained(error);
       }
-      return look(async () => {
-        const results = [];
-        for await (const result of await batches.results(batchId, {}, { signal })) results.push(result);
-        return results;
-      });
     },
   };
 }
 
-/** What to tell the user, and whether Claude surely didn't take what was sent. */
+/** With words for the user, when it is known what went wrong. */
 function explained(error: unknown): unknown {
-  if (error instanceof ClaudeError) return error;
-  const status = statusOf(error);
-  // After a timeout or a conflict, it isn't sure that nothing was taken.
-  const isRefused = status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409;
-  const Kind = isRefused || isNeverConnected(error) ? NotSentError : ClaudeError;
   if (error instanceof AuthenticationError || error instanceof PermissionDeniedError) {
-    return new Kind("Claude didn't accept the editor's API key. Check it, then start the editor again.");
+    return new ClaudeError("Claude didn't accept the editor's API key. Check it, then start the editor again.");
   }
-  if (error instanceof APIConnectionError) return new Kind("Claude can't be reached. Is this Mac online?");
+  if (error instanceof APIConnectionError) return new ClaudeError("Claude can't be reached. Is this Mac online?");
+  const status = statusOf(error);
   if (status === 429 || (status !== undefined && status >= 500)) {
-    return new Kind("Claude is too busy right now. Try again later.");
+    return new ClaudeError("Claude is too busy right now. Try again later.");
   }
-  if (isApiError(error)) return new Kind(`Claude didn't accept what the editor sent: ${reasonIn(error)}`);
-  if (error instanceof Anthropic.AnthropicError) return new NotSentError(NO_KEY);
+  if (isApiError(error)) return new ClaudeError(`Claude didn't accept what the editor sent: ${reasonIn(error)}`);
+  if (isWithoutKey(error)) return new ClaudeError(NO_KEY);
   return error;
 }
+
+/** Whether Claude can't have taken a batch whose sending ended with this error. */
+function isSurelyNotTaken(error: unknown): boolean {
+  const status = statusOf(error);
+  return (
+    error instanceof ClaudeError ||
+    error instanceof StoppedWaiting ||
+    isWithoutKey(error) ||
+    isNeverConnected(error) ||
+    // After a timeout or a conflict, it isn't sure that nothing was taken.
+    (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409)
+  );
+}
+
+/** The SDK finds out that there is no key before it sends anything. */
+const isWithoutKey = (error: unknown) => error instanceof Anthropic.AnthropicError && !isApiError(error);
 
 /** Waiting can fix it: Claude can't be reached, is too busy, or the connection broke off halfway an answer. */
 function isPassing(error: unknown): boolean {
@@ -127,7 +158,7 @@ function statusOf(error: unknown): number | undefined {
   return isApiError(error) ? error.status : undefined;
 }
 
-/** With its type's own defaults, which `instanceof` forgets. */
+/** `instanceof` alone would make everything in it `any`. */
 const isApiError = (error: unknown): error is APIError => error instanceof APIError;
 
 /** What Claude says is wrong, such as that the account has no credit left. */
@@ -137,10 +168,11 @@ function reasonIn(error: APIError): string {
   return typeof message === "string" ? message : error.message;
 }
 
+/** A host can also become unreachable while the answer is read, and then the request has arrived. */
 function isNeverConnected(error: unknown): boolean {
   if (!(error instanceof APIConnectionError)) return false;
   for (let cause: unknown = error.cause; cause instanceof Error; cause = cause.cause) {
-    if ("code" in cause && typeof cause.code === "string" && NEVER_CONNECTED.has(cause.code)) return true;
+    if ("syscall" in cause && typeof cause.syscall === "string" && CONNECTING.has(cause.syscall)) return true;
   }
   return false;
 }

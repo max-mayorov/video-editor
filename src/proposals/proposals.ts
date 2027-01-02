@@ -20,6 +20,7 @@ import {
   type Shown,
   shortlistRequest,
   type StillRef,
+  type Stretch,
   UnusableAnswer,
 } from "./requests.ts";
 
@@ -67,14 +68,6 @@ interface SavedProposal {
   proposal: Proposal;
 }
 
-/** A part of a Recording, from one still to another. */
-interface Stretch {
-  recording: string;
-  version: string;
-  firstSeconds: number;
-  lastSeconds: number;
-}
-
 interface PlannedRequest {
   customId: string;
   stills: StillRef[];
@@ -82,6 +75,13 @@ interface PlannedRequest {
   covers: Stretch[];
   /** The Moments of the first pass that it checks, each with the number of stills that belong to it. */
   checks: { found: FoundMoment; stills: number }[];
+}
+
+/** A request with its pictures, and the most it can cost. */
+interface PreparedRequest {
+  request: PlannedRequest;
+  params: MessageCreateParamsNonStreaming;
+  mostUsd: number;
 }
 
 interface SentRequest extends PlannedRequest {
@@ -300,13 +300,13 @@ export class Proposals {
 
     await this.send(outingId, saved, SHORTLIST, problems, signal, async (stills, tokens, leftUsd) => {
       const sent = new Set(saved.sent.flatMap(({ checks }) => checks.map(({ found }) => found.id)));
-      const found = saved.unchecked.filter((one) => !sent.has(one.id) && stillsOf(one, stills).length > 0);
+      const found = toCheck(saved, stills).filter(({ id }) => !sent.has(id));
       const plan = shortlistPlan(found, stills, tokens, recordingsOf(stills), leftUsd);
       if (found.length > 0 && plan.length === 0) {
         problems.add(NOTHING_LEFT);
         return plan;
       }
-      // The others aren't promising enough.
+      // The others are less promising than those the money is enough for, or their Recording is gone.
       for (const { checks } of plan) for (const check of checks) sent.add(check.found.id);
       saved.unchecked = saved.unchecked.filter(({ id }) => sent.has(id));
       await this.save(outingId, saved);
@@ -351,7 +351,7 @@ export class Proposals {
     recordings: string[],
     signal: AbortSignal,
   ): Promise<boolean> {
-    let batch: { request: PlannedRequest; params: MessageCreateParamsNonStreaming; mostUsd: number }[] = [];
+    let batch: PreparedRequest[] = [];
     let bytes = 0;
     const sendBatch = async () => {
       if (batch.length > 0) await this.sendBatch(outingId, saved, batch, signal);
@@ -381,7 +381,7 @@ export class Proposals {
   private async sendBatch(
     outingId: string,
     saved: SavedProposing,
-    batch: { request: PlannedRequest; params: MessageCreateParamsNonStreaming; mostUsd: number }[],
+    batch: PreparedRequest[],
     signal: AbortSignal,
   ): Promise<void> {
     const sent = batch.map(({ request }): SentRequest => ({ ...request, spending: randomUUID(), batch: null }));
@@ -391,8 +391,8 @@ export class Proposals {
     await this.saveSpending(outingId, { requests: [...spending.requests, ...entries] });
     saved.sent.push(...sent);
     await this.save(outingId, saved);
-    signal.throwIfAborted();
     try {
+      if (signal.aborted) throw new NotSentError("The editor was stopped");
       const batchId = await this.claude.submit(
         batch.map(({ request, params }) => ({ customId: request.customId, params })),
         signal,
@@ -415,14 +415,16 @@ export class Proposals {
     for (const batchId of new Set(saved.sent.map(({ batch }) => batch))) {
       if (batchId === null) continue;
       const results = await this.claude.results(batchId, signal);
+      // Not known what these requests cost, so they stay counted as the most they can cost.
+      if (!results) problems.add("Claude doesn't have some of the answers any more. Try again to look at the rest.");
       const spending = await this.spending(outingId);
       for (const request of saved.sent.filter(({ batch }) => batch === batchId)) {
-        const result = results.find(({ custom_id }) => custom_id === request.customId)?.result;
+        const result = results?.find(({ custom_id }) => custom_id === request.customId)?.result;
         const entry = spending.requests.find(({ id }) => id === request.spending);
         if (result?.type === "succeeded") {
           if (entry) entry.costUsd = costOfAnswer(modelOf(request), result.message);
           try {
-            takeIn(saved, request, foundIn(result.message, request.stills));
+            keepAnswer(saved, request, foundIn(result.message, request.stills));
           } catch (error) {
             if (!(error instanceof UnusableAnswer)) throw error;
             problems.add(`${error.message}. Try again to look at the rest.`);
@@ -432,7 +434,7 @@ export class Proposals {
           if (entry) entry.costUsd = 0;
           const reason = result.type === "errored" ? result.error.error.message : `A request was ${result.type}`;
           problems.add(`Claude couldn't answer: ${reason}`);
-        } else {
+        } else if (results) {
           problems.add("Claude couldn't answer: An answer is missing");
         }
       }
@@ -450,27 +452,32 @@ export class Proposals {
     spentUsd: number,
   ): Promise<CostEstimate | null> {
     const left = saved ? notLookedAt(stills, saved) : stills;
-    const hasUnchecked = saved?.unchecked.some((found) => stillsOf(found, stills).length > 0) ?? false;
-    if (left.length === 0 && !hasUnchecked) return null;
+    const unchecked = saved ? toCheck(saved, stills) : [];
+    if (left.length === 0 && unchecked.length === 0) return null;
     const recordings = recordingsOf(stills);
     const tokens = await this.tokensPerStill(outingId, stills);
     const leftUsd = CAP_USD - spentUsd;
     const chosen = chooseStills(left, tokens, recordings, firstPassBudget(leftUsd, stills, tokens));
     const firstPass = mostCostOfPlan(FIRST_PASS, firstPassPlan(left, chosen, tokens, recordings), tokens, recordings);
     const shortlist = mostCostOfShortlist(stills, tokens);
+    const canCheck = shortlistPlan(unchecked, stills, tokens, recordings, leftUsd - firstPass).length > 0;
     return {
       stillsSent: chosen.length,
       stillsLeft: left.length,
-      mostUsd: chosen.length === 0 && !hasUnchecked ? 0 : Math.max(0, Math.min(leftUsd, firstPass + shortlist)),
+      mostUsd: chosen.length === 0 && !canCheck ? 0 : Math.min(leftUsd, firstPass + shortlist),
     };
   }
 
   /** Without those of files that are gone or were replaced by others, in the order they happened. */
   private async currentProposals(outingId: string, { proposals }: SavedProposing): Promise<Proposal[]> {
-    const versions = await this.analyses.versions(outingId);
-    const recordings = [...versions.keys()];
+    const files = await this.analyses.files(outingId);
+    const recordings = [...files.keys()];
     return proposals
-      .flatMap(({ version, proposal }) => (versions.get(proposal.recording) === version ? [proposal] : []))
+      .flatMap(({ version, proposal }) => {
+        const file = files.get(proposal.recording);
+        if (file?.version !== version) return [];
+        return [{ ...proposal, endSeconds: Math.min(proposal.endSeconds, file.durationSeconds) }];
+      })
       .sort(
         (a, b) =>
           recordings.indexOf(a.recording) - recordings.indexOf(b.recording) ||
@@ -481,19 +488,30 @@ export class Proposals {
 
   /** The stills of an analysis that has finished. */
   private async stillsToChooseFrom(outingId: string): Promise<StillRef[]> {
-    const { state } = await this.analyses.get(outingId);
-    if (state !== "finished") return [];
-    const versions = await this.analyses.versions(outingId);
+    return (await this.finishedStills(outingId)) ?? [];
+  }
+
+  /** Null unless the analysis has finished, also when another one starts while they are looked up. */
+  private async finishedStills(outingId: string): Promise<StillRef[] | null> {
+    const isFinished = async () => (await this.analyses.get(outingId)).state === "finished";
+    if (!(await isFinished())) return null;
+    const files = await this.analyses.files(outingId);
     const stills = await this.analyses.stills(outingId);
-    return stills.map(({ recording, seconds }) => ({ recording, seconds, version: versions.get(recording) ?? "" }));
+    if (!(await isFinished())) return null;
+    return stills.map(({ recording, seconds }) => ({
+      recording,
+      seconds,
+      version: files.get(recording)?.version ?? "",
+    }));
   }
 
   /** Waits for an analysis that is under way, because it can add, replace and remove stills. */
   private async stillsOnceTaken(outingId: string, signal: AbortSignal): Promise<StillRef[]> {
     for (;;) {
+      const stills = await this.finishedStills(outingId);
+      if (stills) return stills;
       const { state } = await this.analyses.get(outingId);
-      if (state === "finished") return this.stillsToChooseFrom(outingId);
-      if (state !== "waiting" && state !== "running") {
+      if (state === "not started" || state === "stopped" || state === "failed") {
         throw new ProposingProblem("The stills have to be taken first. Analyse the Outing again.");
       }
       await setTimeout(MS_BETWEEN_CHECKS_OF_ANALYSIS, undefined, { signal });
@@ -516,8 +534,8 @@ export class Proposals {
       }),
     );
     // Looked up after the pictures, because the files of another version are only written once it is known.
-    const versions = await this.analyses.versions(outingId);
-    if (stills.some(({ recording, version }) => versions.get(recording) !== version)) throw new StillsChanged();
+    const files = await this.analyses.files(outingId);
+    if (stills.some(({ recording, version }) => files.get(recording)?.version !== version)) throw new StillsChanged();
     return shown;
   }
 
@@ -576,7 +594,7 @@ export class Proposals {
 const modelOf = ({ checks }: PlannedRequest) => (checks.length === 0 ? FIRST_PASS : SHORTLIST);
 
 /** Keeps what an answer says. */
-function takeIn(saved: SavedProposing, request: PlannedRequest, found: FoundMoment[]): void {
+function keepAnswer(saved: SavedProposing, request: PlannedRequest, found: FoundMoment[]): void {
   if (request.checks.length === 0) {
     saved.lookedAt.push(...request.covers);
     saved.unchecked.push(...found);
@@ -602,6 +620,10 @@ function notLookedAt(stills: StillRef[], { lookedAt, sent }: SavedProposing): St
   );
 }
 
+/** What the first model found and the stronger one can still check, because its Recording is still there. */
+const toCheck = ({ unchecked }: SavedProposing, stills: StillRef[]) =>
+  unchecked.filter((found) => stillsOf(found, stills).length > 0);
+
 const recordingsOf = (stills: StillRef[]) => [...new Set(stills.map(({ recording }) => recording))];
 
 /**
@@ -614,8 +636,26 @@ function firstPassBudget(leftUsd: number, stills: StillRef[], tokens: number): n
 
 /** The most that checking as many Moments as ever are checked can cost. */
 function mostCostOfShortlist(stills: StillRef[], tokens: number): number {
-  const checks = Array.from({ length: MOST_CHECKED }, () => ({ stills: STILLS_PER_CHECK }));
-  return mostCostOfChecks(checks, stills, tokens);
+  const [anyStill] = stills;
+  if (!anyStill) return 0;
+  const { recording, version } = anyStill;
+  const longest: FoundMoment = {
+    id: "",
+    recording,
+    version,
+    firstSeconds: 0,
+    lastSeconds: 0,
+    subject: "x".repeat(200),
+    kind: "arrival and landmark",
+    x: 0,
+    y: 0,
+    interest: 10,
+  };
+  const checks = Array.from({ length: MOST_CHECKED }, () => ({
+    found: longest,
+    stills: Array.from({ length: STILLS_PER_CHECK }, () => anyStill),
+  }));
+  return mostCostOfPlan(SHORTLIST, checkRequests(checks), tokens, recordingsOf(stills));
 }
 
 function total({ requests }: Spending): number {
@@ -669,18 +709,18 @@ function firstPassPlan(stills: StillRef[], chosen: number[], tokens: number, rec
   return requests;
 }
 
-/** From the first to the last of these stills in each Recording. */
+/** These stills as stretches without holes, so that stills that are taken later in a hole count as new. */
 function stretchesOf(stills: StillRef[]): Stretch[] {
   const stretches: Stretch[] = [];
   for (const { recording, version, seconds } of stills) {
     const last = stretches.at(-1);
-    if (last?.recording === recording) last.lastSeconds = seconds;
+    if (last?.recording === recording && seconds - last.lastSeconds <= SECONDS_BETWEEN_STILLS) last.lastSeconds = seconds;
     else stretches.push({ recording, version, firstSeconds: seconds, lastSeconds: seconds });
   }
   return stretches;
 }
 
-/** The most promising Moments, as many as the budget allows, each with stills closer together. */
+/** The most promising Moments, as many as the budget allows, each with the stills around its start and its end. */
 function shortlistPlan(
   found: FoundMoment[],
   stills: StillRef[],
@@ -688,49 +728,39 @@ function shortlistPlan(
   recordings: string[],
   budgetUsd: number,
 ): PlannedRequest[] {
-  const promising = [...found]
-    .sort((a, b) => b.interest - a.interest || order(a, recordings) - order(b, recordings))
-    .slice(0, MOST_CHECKED);
-  const requests: PlannedRequest[] = [];
-  let planned = 0;
-  for (let at = 0; at < promising.length; at += CHECKED_PER_REQUEST) {
-    const checks = promising.slice(at, at + CHECKED_PER_REQUEST).map((one) => ({ found: one, stills: stillsOf(one, stills) }));
-    const request = newRequest(
-      `check-${requests.length + 1}`,
-      checks.flatMap(({ stills }) => stills),
-      checks.map(({ found, stills }) => ({ found, stills: stills.length })),
-    );
-    const mostUsd = mostCostOfPlan(SHORTLIST, [request], tokens, recordings);
-    if (planned + mostUsd > budgetUsd) break;
-    planned += mostUsd;
-    requests.push(request);
+  for (let count = Math.min(MOST_CHECKED, found.length); count > 0; count -= 1) {
+    const checks = mostPromising(found, count, recordings).map((one) => ({ found: one, stills: stillsOf(one, stills) }));
+    const plan = checkRequests(checks);
+    if (mostCostOfPlan(SHORTLIST, plan, tokens, recordings) <= budgetUsd) return plan;
   }
-  return requests;
+  return [];
 }
 
-/** What checking Moments costs at most, when each has this many stills. */
-function mostCostOfChecks(checks: { stills: number }[], stills: StillRef[], tokens: number): number {
-  const [anyStill] = stills;
-  if (!anyStill) return 0;
-  const found: FoundMoment = {
-    id: "",
-    recording: anyStill.recording,
-    version: anyStill.version,
-    firstSeconds: 0,
-    lastSeconds: 0,
-    subject: "x".repeat(200),
-    kind: "arrival and landmark",
-    x: 0,
-    y: 0,
-    interest: 10,
-  };
+/**
+ * The most interesting ones, in the order they happened. Of those that are as interesting as the last one that fits,
+ * it takes some from the whole Outing, so that its end isn't left out.
+ */
+function mostPromising(found: FoundMoment[], count: number, recordings: string[]): FoundMoment[] {
+  const inOrder = [...found].sort((a, b) => order(a, recordings) - order(b, recordings));
+  const lowest = inOrder.map(({ interest }) => interest).sort((a, b) => b - a)[count - 1] ?? 0;
+  const better = inOrder.filter(({ interest }) => interest > lowest);
+  const equal = inOrder.filter(({ interest }) => interest === lowest);
+  const chosen = new Set([...better, ...spread(equal.length, count - better.length).map((place) => equal[place])]);
+  return inOrder.filter((one) => chosen.has(one));
+}
+
+function checkRequests(checks: { found: FoundMoment; stills: StillRef[] }[]): PlannedRequest[] {
   const requests: PlannedRequest[] = [];
   for (let at = 0; at < checks.length; at += CHECKED_PER_REQUEST) {
     const part = checks.slice(at, at + CHECKED_PER_REQUEST);
-    const refs = part.flatMap(({ stills: count }) => Array.from({ length: count }, () => anyStill));
-    requests.push(newRequest(`check-${requests.length + 1}`, refs, part.map(({ stills: count }) => ({ found, stills: count }))));
+    requests.push({
+      customId: `check-${requests.length + 1}`,
+      stills: part.flatMap(({ stills }) => stills),
+      covers: [],
+      checks: part.map(({ found, stills }) => ({ found, stills: stills.length })),
+    });
   }
-  return mostCostOfPlan(SHORTLIST, requests, tokens, recordingsOf(stills));
+  return requests;
 }
 
 function mostCostOfPlan(model: Model, requests: PlannedRequest[], tokens: number, recordings: string[]): number {
@@ -756,13 +786,18 @@ function checksWithStills(request: PlannedRequest, shown: Shown[]): { found: Fou
   });
 }
 
-/** Stills of a Moment, spread evenly over it and one still more at each end. None when its Recording is gone. */
+/**
+ * The first and last still of a Moment and the ones just outside it, so that its start and end can be corrected, and
+ * one from its middle when there is room. None when its Recording is gone.
+ */
 function stillsOf(found: FoundMoment, stills: StillRef[]): StillRef[] {
   const same = stills.filter(({ recording, version }) => recording === found.recording && version === found.version);
-  const firstIndex = same.findIndex(({ seconds }) => seconds >= found.firstSeconds);
-  const lastIndex = same.findLastIndex(({ seconds }) => seconds <= found.lastSeconds);
-  const around = same.slice(Math.max(0, firstIndex - 1), Math.max(firstIndex, lastIndex) + 2);
-  return spread(around.length, STILLS_PER_CHECK).flatMap((place) => around[place] ?? []);
+  const first = same.findIndex(({ seconds }) => seconds >= found.firstSeconds);
+  const last = same.findLastIndex(({ seconds }) => seconds <= found.lastSeconds);
+  if (first === -1 || last < first) return [];
+  const places = new Set([first - 1, first, last, last + 1].filter((place) => same[place]));
+  if (places.size < STILLS_PER_CHECK) places.add(Math.floor((first + last) / 2));
+  return [...places].sort((a, b) => a - b).flatMap((place) => same[place] ?? []);
 }
 
 function proposalOf(found: FoundMoment): SavedProposal {
@@ -785,10 +820,6 @@ function proposalOf(found: FoundMoment): SavedProposal {
 /** For sorting by when it happened. */
 function order({ recording, firstSeconds }: FoundMoment, recordings: string[]): number {
   return recordings.indexOf(recording) * 1e7 + firstSeconds;
-}
-
-function newRequest(customId: string, stills: StillRef[], checks: PlannedRequest["checks"]): PlannedRequest {
-  return { customId, stills, covers: [], checks };
 }
 
 const round = (degrees: number) => Math.round(degrees * 10) / 10;
