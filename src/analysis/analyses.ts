@@ -92,7 +92,11 @@ export class Analyses {
     return this.inTurn(async () => {
       const interrupted: { id: string; startedAt: string }[] = [];
       for (const { id } of await this.outings.list()) {
-        const saved = await this.read(id);
+        const saved = await this.read(id).catch((error: unknown) => {
+          // One damaged file can't keep the others from going on.
+          console.error(`The saved analysis of Outing ${id} can't be read`, error);
+          return null;
+        });
         if (saved?.state === "under way") interrupted.push({ id, startedAt: saved.startedAt });
       }
       interrupted.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
