@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
-import type { Proposal, Proposing } from "../api.ts";
+import type { CostEstimate, Proposal, Proposing } from "../api.ts";
 import { formatLength, formatUsd } from "./format.ts";
 import { getProposing, messageOf, startProposing } from "./localApp.ts";
 
 const REFRESH_MS = 2000;
+
+/** Also once it has finished, because a new analysis can add stills. */
+const REFRESH_FINISHED_MS = 10_000;
 
 const KIND_NAMES: Record<Proposal["kind"], string> = {
   scenery: "Scenery",
@@ -26,17 +29,19 @@ export function ProposalsPanel({ outingId }: { outingId: string }) {
     let isCurrent = true;
     let timer: number | undefined;
     const refresh = async () => {
+      let wait = REFRESH_MS;
       try {
         const found = await getProposing(outingId);
         if (!isCurrent) return;
         setProposing(found);
         setError(null);
-        if (!isChanging(found)) return;
+        if (found.state === "failed" || found.state === "not started") return;
+        if (found.state === "finished") wait = REFRESH_FINISHED_MS;
       } catch (error) {
         if (!isCurrent) return;
         setError(messageOf(error));
       }
-      timer = window.setTimeout(() => void refresh(), REFRESH_MS);
+      timer = window.setTimeout(() => void refresh(), wait);
     };
     void refresh();
     return () => {
@@ -75,9 +80,24 @@ function Content({
   isBusy: boolean;
   onStart: (agreedUsd: number | null) => void;
 }) {
-  const { state, estimate, claudeProblem, spentUsd, capUsd } = proposing;
+  const { state, estimate, claudeProblem, spentUsd } = proposing;
   const problem = claudeProblem !== null && <p role="alert">{claudeProblem}</p>;
   const spent = spentUsd > 0 && <p className="muted">Spent on this Outing so far: at most {formatUsd(spentUsd)}.</p>;
+  const startButton = (label: string, agreedUsd: number | null) => (
+    <p>
+      <button
+        type="button"
+        className="primary"
+        disabled={isBusy || claudeProblem !== null}
+        onClick={() => {
+          onStart(agreedUsd);
+        }}
+      >
+        {label}
+      </button>
+    </p>
+  );
+  const list = <ProposalList proposals={proposing.proposals} />;
   switch (state) {
     case "not ready":
       return <p className="muted">Once the stills are taken, Claude looks at them to find Moments.</p>;
@@ -85,29 +105,11 @@ function Content({
       if (!estimate) return null;
       return (
         <>
-          <p role="status">
-            {estimate.stillsSent === estimate.stillsTaken
-              ? `Claude looks at all ${estimate.stillsTaken} stills`
-              : `Claude looks at ${estimate.stillsSent} of the ${estimate.stillsTaken} stills, spread evenly, to stay under the cap`}
-            . This costs at most {formatUsd(estimate.mostUsd)}, and never more than €{capUsd} for this Outing. Only the
-            small stills are sent.
-          </p>
+          <p role="status">{explain(estimate, proposing.capUsd)}</p>
           {spent}
           {problem}
-          {estimate.stillsSent > 0 && (
-            <p>
-              <button
-                type="button"
-                className="primary"
-                disabled={isBusy || claudeProblem !== null}
-                onClick={() => {
-                  onStart(estimate.mostUsd);
-                }}
-              >
-                Find Moments for at most {formatUsd(estimate.mostUsd)}
-              </button>
-            </p>
-          )}
+          {estimate.mostUsd > 0 &&
+            startButton(`Find Moments for at most ${formatUsd(estimate.mostUsd)}`, estimate.mostUsd)}
         </>
       );
     case "waiting":
@@ -119,6 +121,7 @@ function Content({
           </p>
           {spent}
           <p className="muted">You can close this page. Leave the editor itself running, and it goes on by itself.</p>
+          {list}
         </>
       );
     case "failed":
@@ -127,19 +130,13 @@ function Content({
           <p role="status">Finding Moments couldn’t go on.</p>
           {proposing.error !== null && <p role="alert">{proposing.error}</p>}
           {problem}
+          {estimate && <p>{explain(estimate, proposing.capUsd)}</p>}
           {spent}
-          <p>
-            <button
-              type="button"
-              className="primary"
-              disabled={isBusy || claudeProblem !== null}
-              onClick={() => {
-                onStart(null);
-              }}
-            >
-              Try again
-            </button>
-          </p>
+          {!estimate && startButton("Try again", null)}
+          {estimate &&
+            estimate.mostUsd > 0 &&
+            startButton(`Try again for at most ${formatUsd(estimate.mostUsd)}`, estimate.mostUsd)}
+          {list}
         </>
       );
     case "finished":
@@ -149,21 +146,48 @@ function Content({
             Claude proposed {proposing.proposals.length === 1 ? "1 Moment" : `${proposing.proposals.length} Moments`}{" "}
             for {formatUsd(spentUsd)}.
           </p>
-          {proposing.proposals.length > 0 && (
-            <ul aria-label="Proposals">
-              {proposing.proposals.map((proposal) => (
-                <li key={proposal.id}>
-                  <strong>{KIND_NAMES[proposal.kind]}:</strong> {proposal.subject}{" "}
-                  <span className="muted">
-                    {proposal.recording}, {formatLength(proposal.startSeconds)} to {formatLength(proposal.endSeconds)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+          {estimate && (
+            <>
+              <p>There are new stills since then. {explain(estimate, proposing.capUsd)}</p>
+              {problem}
+              {estimate.mostUsd > 0 &&
+                startButton(`Look at the new stills for at most ${formatUsd(estimate.mostUsd)}`, estimate.mostUsd)}
+            </>
           )}
+          {list}
         </>
       );
   }
 }
 
-const isChanging = ({ state }: Proposing) => state === "not ready" || state === "waiting" || state === "running";
+/** What Claude would look at, and what that costs. */
+function explain({ stillsSent, stillsLeft, mostUsd }: CostEstimate, capUsd: number): string {
+  if (mostUsd === 0) {
+    return `What is left of the €${capUsd} for this Outing isn’t enough to look at the ${countOfStills(stillsLeft)} left.`;
+  }
+  const what =
+    stillsSent === 0
+      ? "Claude still has to check the Moments it found."
+      : stillsSent === stillsLeft
+        ? `Claude looks at all ${countOfStills(stillsLeft)}.`
+        : `Claude looks at ${stillsSent} of the ${countOfStills(stillsLeft)}, spread evenly, to stay under the cap.`;
+  return `${what} This costs at most ${formatUsd(mostUsd)}, and never more than €${capUsd} for this Outing. Only the small stills are sent.`;
+}
+
+const countOfStills = (count: number) => (count === 1 ? "1 still" : `${count} stills`);
+
+function ProposalList({ proposals }: { proposals: Proposal[] }) {
+  if (proposals.length === 0) return null;
+  return (
+    <ul aria-label="Proposals">
+      {proposals.map((proposal) => (
+        <li key={proposal.id}>
+          <strong>{KIND_NAMES[proposal.kind]}:</strong> {proposal.subject}{" "}
+          <span className="muted">
+            {proposal.recording}, {formatLength(proposal.startSeconds)} to {formatLength(proposal.endSeconds)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}

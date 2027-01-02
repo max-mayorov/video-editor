@@ -3,18 +3,23 @@ import type {
   Message,
   MessageCreateParamsNonStreaming,
 } from "@anthropic-ai/sdk/resources/messages";
+import { randomUUID } from "node:crypto";
 import { MOMENT_KINDS, type MomentKind } from "../api.ts";
 import { costOf, type Model } from "../claude/models.ts";
 
 /** A still of the Outing, by its Recording and its time in it. */
 export interface StillRef {
   recording: string;
+  /** Tells another file with the same name apart, because its stills show something else. */
+  version: string;
   seconds: number;
 }
 
 /** A Moment that Claude found, before it becomes a Proposal. */
 export interface FoundMoment {
+  id: string;
   recording: string;
+  version: string;
   /** The times of its first and last still. */
   firstSeconds: number;
   lastSeconds: number;
@@ -33,6 +38,8 @@ export interface Shown extends StillRef {
   /** The most tokens its picture can cost. */
   tokens: number;
 }
+
+const UNREADABLE = "An answer couldn't be read";
 
 /** The longest answers, which include Claude's thinking. They count in full until the real cost is known. */
 const MAX_ANSWER_TOKENS = 8000;
@@ -140,17 +147,26 @@ export function costOfAnswer(model: Model, message: Message): number {
   return costOf(model, input, output_tokens);
 }
 
-/** The Moments in an answer to a request that showed these stills. Anything that doesn't make sense is left out. */
+/** Claude answered, and is paid for it, but the answer doesn't say which Moments there are. */
+export class UnusableAnswer extends Error {}
+
+/**
+ * The Moments in an answer to a request that showed these stills. A Moment that doesn't make sense is left out. Throws
+ * an UnusableAnswer when the answer isn't complete, so that it isn't taken for one without Moments.
+ */
 export function foundIn(message: Message, stills: StillRef[]): FoundMoment[] {
+  if (message.stop_reason === "refusal") throw new UnusableAnswer("Claude refused to look at some of the stills");
+  if (message.stop_reason === "max_tokens") throw new UnusableAnswer("An answer was too long and was cut off");
+  if (message.stop_reason !== "end_turn") throw new UnusableAnswer(UNREADABLE);
   const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
   let answer: unknown;
   try {
     answer = JSON.parse(text);
   } catch {
-    return [];
+    throw new UnusableAnswer(UNREADABLE);
   }
-  const moments = isRecord(answer) && Array.isArray(answer.moments) ? (answer.moments as unknown[]) : [];
-  return moments.flatMap((moment): FoundMoment[] => {
+  if (!isRecord(answer) || !Array.isArray(answer.moments)) throw new UnusableAnswer(UNREADABLE);
+  return (answer.moments as unknown[]).flatMap((moment): FoundMoment[] => {
     if (!isRecord(moment)) return [];
     const { first, last, subject, kind, x, y, interest } = moment;
     const from = typeof first === "number" ? stills[first - 1] : undefined;
@@ -161,7 +177,9 @@ export function foundIn(message: Message, stills: StillRef[]): FoundMoment[] {
     if (!knownKind) return [];
     return [
       {
+        id: randomUUID(),
         recording: from.recording,
+        version: from.version,
         firstSeconds: from.seconds,
         lastSeconds: to.seconds,
         subject: subject.trim().slice(0, 200),

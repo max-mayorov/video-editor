@@ -92,7 +92,11 @@ export interface Proposing {
   state: "not ready" | "not started" | "waiting" | "running" | "finished" | "failed";
   /** What the user has to do before Claude can be used, such as giving the editor an API key. */
   claudeProblem: string | null;
-  /** What it will cost, until it has started. */
+  /**
+   * What it will cost to look at the stills that Claude hasn't looked at yet: all of them before it starts, those that
+   * are left after it failed, and those that were added after it finished. Null when nothing is left to look at, and
+   * while it is under way.
+   */
   estimate: CostEstimate | null;
   /** What has been spent on this Outing so far, counting requests whose cost isn't known yet as the most they can cost. */
   spentUsd: number;
@@ -105,9 +109,10 @@ export interface Proposing {
 }
 
 export interface CostEstimate {
-  /** The stills that are sent, spread evenly over the Outing. Fewer than those taken when all would cost too much. */
+  /** The stills that are sent, spread evenly over those left. Fewer than are left when all would cost too much. */
   stillsSent: number;
-  stillsTaken: number;
+  /** The stills that Claude hasn't looked at yet. */
+  stillsLeft: number;
   /** The most it can cost. Usually it costs less. */
   mostUsd: number;
 }

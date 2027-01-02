@@ -36,6 +36,12 @@ export interface StandInOptions {
   isStuckSending?: boolean;
   /** Answers every request with an error, like Claude does when it is overloaded. */
   isOverloaded?: boolean;
+  /** Makes the sending of a batch fail with this, before anything is taken. */
+  failure?: Error;
+  /** Stops the answers to requests that show this still for another reason than being done. */
+  interrupted?: { still: ShownStill; reason: NonNullable<Message["stop_reason"]> };
+  /** What the answers say instead of a list of Moments. */
+  text?: string;
 }
 
 /**
@@ -50,6 +56,7 @@ export function standInClaude(options: StandInOptions = {}): StandInClaude {
       if (options.problem !== undefined) throw new Error("Nothing may be sent while Claude can't be used");
       if (!options.answer) throw new Error("This test may not send anything to Claude");
       if (options.isStuckSending) await untilAborted(signal);
+      if (options.failure) throw options.failure;
       signal.throwIfAborted();
       const id = `msgbatch_${claude.batches.length + 1}`;
       claude.batches.push({ id, requests });
@@ -67,7 +74,10 @@ export function standInClaude(options: StandInOptions = {}): StandInClaude {
           return { custom_id: customId, result: { type: "errored", error: { type: "error", error, request_id: null } } };
         }
         const stills = stillsIn(params);
-        return succeeded(customId, params.model, stills.length, answer(params.model, stills));
+        const text = options.text ?? JSON.stringify({ moments: answer(params.model, stills) });
+        const { still, reason } = options.interrupted ?? {};
+        const isInterrupted = stills.some((one) => one.recording === still?.recording && one.seconds === still.seconds);
+        return succeeded(customId, params.model, stills.length, text, (isInterrupted && reason) || "end_turn");
       });
     },
   };
@@ -92,8 +102,13 @@ export function stillsIn(params: ClaudeRequest["params"]): ShownStill[] {
   );
 }
 
-function succeeded(customId: string, model: string, shown: number, moments: AnsweredMoment[]): MessageBatchIndividualResponse {
-  const text = JSON.stringify({ moments });
+function succeeded(
+  customId: string,
+  model: string,
+  shown: number,
+  text: string,
+  stopReason: Message["stop_reason"],
+): MessageBatchIndividualResponse {
   const message: Message = {
     id: `msg_${customId}`,
     container: null,
@@ -102,7 +117,7 @@ function succeeded(customId: string, model: string, shown: number, moments: Answ
     model,
     role: "assistant",
     stop_details: null,
-    stop_reason: "end_turn",
+    stop_reason: stopReason,
     stop_sequence: null,
     type: "message",
     usage: {

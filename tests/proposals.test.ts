@@ -1,13 +1,13 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Analysis, Outing, Proposing } from "../src/api.ts";
-import type { Claude } from "../src/claude/claude.ts";
+import { type Claude, ClaudeError, NotSentError } from "../src/claude/claude.ts";
 import { type RunningServer, startServer } from "../src/server/startServer.ts";
 import type { Stitcher } from "../src/stitching/stitcher.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
-import { type AnsweredMoment, type ShownStill, sameAccountAs, standInClaude, stillsIn } from "./standInClaude.ts";
+import { type AnsweredMoment, type ShownStill, sameAccountAs, type StandInOptions, standInClaude, stillsIn } from "./standInClaude.ts";
 import { shownIn, standInStills, stillOf } from "./standInStitcher.ts";
 
 const first = "VID_20260704_140322_00_001.insv";
@@ -42,18 +42,25 @@ async function startApp(dataFolder: string, claude: Claude, stitcher: Stitcher =
   const setUp = async (folder: string) =>
     (await ok<Outing>("POST", "", { folder, language: "en", targetLengthSeconds: 180 })).id;
   const startAnalysis = (id: string) => ok<Analysis>("POST", `/${id}/analysis/start`, {});
+  const reachesAnalysis = (id: string, expected: object) =>
+    waitFor(async () => {
+      expect(await ok<Analysis>("GET", `/${id}/analysis`)).toMatchObject(expected);
+    });
+  const analyse = async (id: string) => {
+    await startAnalysis(id);
+    await reachesAnalysis(id, { state: "finished" });
+  };
   return {
     setUp,
     startAnalysis,
     /** Sets up an Outing and takes its stills. */
     analysed: async (folder: string) => {
       const id = await setUp(folder);
-      await startAnalysis(id);
-      await waitFor(async () => {
-        expect(await ok<Analysis>("GET", `/${id}/analysis`)).toMatchObject({ state: "finished" });
-      });
+      await analyse(id);
       return id;
     },
+    analyse,
+    reachesAnalysis,
     proposingOf,
     startWith: (id: string, body: object) => send<Proposing | { error: string }>("POST", `/${id}/proposals/start`, body),
     /** Agrees to the estimate, as the page does. */
@@ -114,7 +121,7 @@ test("shows what it costs before anything is sent, and sends nothing until the u
   expect(proposing).toMatchObject({
     state: "not started",
     claudeProblem: null,
-    estimate: { stillsSent: 15, stillsTaken: 15 },
+    estimate: { stillsSent: 15, stillsLeft: 15 },
     spentUsd: 0,
     capUsd: 1,
     proposals: [],
@@ -228,7 +235,7 @@ test("analyses an Outing that would cost more than the cap with fewer stills, sp
   const id = await app.analysed(await folderWith({ [first]: insvFile({ durationSeconds: 3 * 3600 }) }));
 
   const { estimate } = await app.proposingOf(id);
-  expect(estimate?.stillsTaken).toBe(5400);
+  expect(estimate?.stillsLeft).toBe(5400);
   expect(estimate?.stillsSent).toBeLessThan(5400);
   expect(estimate?.mostUsd).toBeLessThanOrEqual(1);
   await app.agree(id);
@@ -367,4 +374,190 @@ test("waits for the stills, and starts only when the user agreed to the estimate
   }
   expect(await other.proposingOf(id)).toMatchObject({ state: "not started" });
   expect(claude.batches).toEqual([]);
+});
+
+/** An Outing that takes several requests. */
+const longOuting = () => folderWith({ [first]: insvFile({ durationSeconds: 1200 }) });
+
+const secondsSent = (batch: { requests: { params: Parameters<typeof stillsIn>[0] }[] } | undefined) =>
+  (batch?.requests ?? []).flatMap(({ params }) => stillsIn(params).map(({ seconds }) => seconds));
+
+test.each(["refusal", "max_tokens", "schema_enforcement_failed"] as const)(
+  "says so when an answer stops because of %s, keeps what the others found, and looks only at the rest again",
+  async (reason) => {
+    const late: Sight = { ...lake, from: 1000, to: 1010, subject: "A late lake" };
+    const options: StandInOptions = {
+      answer: seeing([lake, late]),
+      interrupted: { still: { recording: first, seconds: 1000 }, reason },
+    };
+    const claude = standInClaude(options);
+    const app = await startApp(await newDataFolder(), claude);
+    const id = await app.analysed(await longOuting());
+    await app.agree(id);
+
+    const failed = await app.reaches(id, { state: "failed", proposals: [{ subject: "The lake below the pass" }] });
+    expect(failed.proposals).toHaveLength(1);
+    expect(failed.error).toMatch(/Try again to look at the rest/);
+    expect(failed.estimate?.stillsLeft).toBeLessThan(600);
+    const all = secondsSent(claude.batches[0]);
+    expect(all).toHaveLength(600);
+
+    delete options.interrupted;
+    await app.agree(id);
+    const finished = await app.reaches(id, {
+      state: "finished",
+      error: null,
+      proposals: [{ id: failed.proposals[0]?.id }, { subject: "A late lake" }],
+    });
+    // The unusable answer was paid for too.
+    expect(finished.spentUsd).toBeGreaterThan(failed.spentUsd);
+    const again = secondsSent(claude.batches[2]);
+    expect(again).toHaveLength(failed.estimate?.stillsLeft ?? 0);
+    expect(again).toContain(1000);
+    expect(again).not.toContain(0);
+  },
+);
+
+test("doesn't take an answer that can't be read for one without Moments", async () => {
+  const claude = standInClaude({ answer: seeing([lake]), text: '{ "moments": [' });
+  const app = await startApp(await newDataFolder(), claude);
+  const id = await app.analysed(await twoRecordings());
+  await app.agree(id);
+
+  const { spentUsd } = await app.reaches(id, { state: "failed", estimate: { stillsSent: 15, stillsLeft: 15 } });
+  expect(spentUsd).toBeGreaterThan(0);
+});
+
+test("spends nothing on a batch that Claude refused, and tries again with all of it", async () => {
+  const options: StandInOptions = { answer: seeing([lake]), failure: new NotSentError("Claude is too busy right now") };
+  const app = await startApp(await newDataFolder(), standInClaude(options));
+  const id = await app.analysed(await twoRecordings());
+  await app.agree(id);
+  await app.reaches(id, { state: "failed", error: "Claude is too busy right now", spentUsd: 0, estimate: { stillsSent: 15 } });
+
+  delete options.failure;
+  await app.startWith(id, {});
+  await app.reaches(id, { state: "finished", proposals: [{ subject: "The lake below the pass" }] });
+});
+
+test("spreads what is left over the whole Outing when a batch may have been lost, and never goes over the cap", async () => {
+  const options: StandInOptions = { answer: seeing([]), failure: new ClaudeError("Claude can't be reached") };
+  const claude = standInClaude(options);
+  const app = await startApp(await newDataFolder(), claude);
+  const id = await app.analysed(await folderWith({ [first]: insvFile({ durationSeconds: 7200 }) }));
+  await app.agree(id);
+  const { spentUsd, estimate } = await app.reaches(id, { state: "failed", error: "Claude can't be reached" });
+  expect(spentUsd).toBeGreaterThan(0);
+  expect(estimate?.stillsLeft).toBe(3600);
+  expect(estimate?.stillsSent).toBeLessThan(3600);
+
+  delete options.failure;
+  await app.agree(id);
+  const finished = await app.reaches(id, { state: "finished", estimate: null });
+  const sent = secondsSent(claude.batches[0]);
+  expect(sent[0]).toBe(0);
+  expect(sent.at(-1)).toBe(7198);
+  expect(sent).toHaveLength(estimate?.stillsSent ?? 0);
+  expect(finished.spentUsd).toBeLessThanOrEqual(1);
+}, 30_000);
+
+test("stops and says so when what is left is too little to look at the whole Outing", async () => {
+  const options: StandInOptions = { answer: seeing([]), failure: new ClaudeError("Claude can't be reached") };
+  const claude = standInClaude(options);
+  const app = await startApp(await newDataFolder(), claude);
+  const id = await app.analysed(await folderWith({ [first]: insvFile({ durationSeconds: 77 * 60 }) }));
+  await app.agree(id);
+  for (let tries = 0; tries < 20; tries += 1) {
+    const { estimate } = await app.reaches(id, { state: "failed" });
+    if (estimate?.mostUsd === 0) break;
+    await app.agree(id);
+  }
+
+  expect(await app.proposingOf(id)).toMatchObject({ state: "failed", estimate: { stillsSent: 0, mostUsd: 0 } });
+  delete options.failure;
+  expect(await app.agree(id)).toMatchObject({ status: 409 });
+  // Also without a new agreement, it doesn't end as if everything was looked at.
+  await app.startWith(id, {});
+  await app.reaches(id, { state: "failed", error: expect.stringContaining("isn't enough") as string });
+  expect(claude.batches).toEqual([]);
+  expect((await app.proposingOf(id)).spentUsd).toBeLessThanOrEqual(1);
+}, 30_000);
+
+test("waits for an analysis that goes on after a restart, and never sends a request without its stills", async () => {
+  const dataFolder = await newDataFolder();
+  const folder = await twoRecordings();
+  const stuck = standInClaude({ answer: seeing([lake]), isStuckSending: true });
+  const before = await startApp(dataFolder, stuck);
+  const id = await before.analysed(folder);
+  await before.agree(id);
+  await before.quit();
+  // Another file with the same name, whose stills are taken again.
+  await writeFile(join(folder, first), insvFile({ durationSeconds: 30 }));
+  const slowStills = await startApp(dataFolder, stuck, standInStills({ most: 3 }));
+  await slowStills.startAnalysis(id);
+  await slowStills.quit();
+
+  const claude = standInClaude({ answer: seeing([lake]) });
+  const after = await startApp(dataFolder, claude);
+  await after.reaches(id, { state: "finished", proposals: [{ subject: "The lake below the pass" }] });
+  expect(secondsSent(claude.batches[0])).toHaveLength(20);
+  for (const { requests } of claude.batches) for (const { params } of requests) expect(stillsIn(params)).not.toEqual([]);
+});
+
+test("says why it can't go on when the analysis that it needs has failed", async () => {
+  const dataFolder = await newDataFolder();
+  const folder = await twoRecordings();
+  const before = await startApp(dataFolder, standInClaude({ answer: seeing([lake]), isStuckSending: true }));
+  const id = await before.analysed(folder);
+  await before.agree(id);
+  await rm(folder, { recursive: true });
+  await before.startAnalysis(id);
+  await before.reachesAnalysis(id, { state: "failed" });
+  await before.quit();
+
+  const claude = standInClaude({ answer: seeing([lake]) });
+  const after = await startApp(dataFolder, claude);
+  await after.reaches(id, { state: "failed", error: expect.stringContaining("Analyse the Outing again") as string });
+  expect(claude.batches).toEqual([]);
+});
+
+test("offers to look at the stills that were added after it finished, and keeps the Proposals it had", async () => {
+  const hut: Sight = { recording: second, from: 4, to: 4, subject: "Arriving at the hut", kind: "arrival and landmark", x: 0.5, y: 0.5 };
+  const claude = standInClaude({ answer: seeing([lake, hut]) });
+  const app = await startApp(await newDataFolder(), claude);
+  const folder = await folderWith({ [first]: insvFile({ durationSeconds: 20 }) });
+  const id = await app.analysed(folder);
+  await app.agree(id);
+  const before = await app.reaches(id, { state: "finished", estimate: null });
+  expect(before.proposals).toHaveLength(1);
+
+  await writeFile(join(folder, second), insvFile({ durationSeconds: 10 }));
+  await app.analyse(id);
+  expect(await app.proposingOf(id)).toMatchObject({ state: "finished", estimate: { stillsSent: 5, stillsLeft: 5 } });
+  expect(await app.startWith(id, {})).toMatchObject({ status: 409 });
+  expect(claude.batches).toHaveLength(2);
+
+  await app.agree(id);
+  const after = await app.reaches(id, {
+    state: "finished",
+    estimate: null,
+    proposals: [{ id: before.proposals[0]?.id }, { subject: "Arriving at the hut" }],
+  });
+  expect(after.spentUsd).toBeGreaterThan(before.spentUsd);
+  expect(secondsSent(claude.batches[2])).toEqual([0, 2, 4, 6, 8]);
+});
+
+test("looks again at a Recording that was replaced by another file, and drops its old Proposals", async () => {
+  const claude = standInClaude({ answer: seeing([lake]) });
+  const app = await startApp(await newDataFolder(), claude);
+  const folder = await twoRecordings();
+  const id = await app.analysed(folder);
+  await app.agree(id);
+  await app.reaches(id, { state: "finished", proposals: [{ subject: "The lake below the pass" }] });
+
+  await writeFile(join(folder, first), insvFile({ durationSeconds: 30 }));
+  await app.analyse(id);
+
+  const { proposals } = await app.reaches(id, { state: "finished", estimate: { stillsLeft: 15 } });
+  expect(proposals).toEqual([]);
 });

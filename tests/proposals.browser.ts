@@ -37,7 +37,7 @@ async function openAnalysedOuting(page: Page, claude: Claude) {
   await page.getByLabel("Spoken language").selectOption({ label: "English" });
   await page.getByRole("button", { name: "Save the Outing" }).click();
   await page.getByRole("button", { name: "Analyse the Outing" }).click();
-  return editor;
+  return { ...editor, folder: join(home, "Alps") };
 }
 
 test("the user sees what Claude costs, agrees, and gets the list of Proposals", async ({ page }) => {
@@ -63,5 +63,24 @@ test("the user is told what to do when the editor has no Claude API key", async 
 
   await expect(moments.getByRole("alert")).toHaveText(problem);
   await expect(moments.getByRole("button", { name: /Find Moments/ })).toBeDisabled();
+  await editor.close();
+});
+
+test("the user is offered to look at stills that were added later, and can try again after a failure", async ({ page }) => {
+  const options = { answer: seeingAMarmot, isOverloaded: true };
+  const editor = await openAnalysedOuting(page, standInClaude(options));
+  const moments = page.getByRole("region", { name: "Moments" });
+  await moments.getByRole("button", { name: /Find Moments for at most/ }).click();
+  await expect(moments.getByRole("alert")).toHaveText("Claude couldn't answer: Overloaded");
+
+  options.isOverloaded = false;
+  await moments.getByRole("button", { name: /Try again for at most \$0\.\d\d/ }).click();
+  await expect(moments.getByRole("status")).toContainText("Claude proposed 1 Moment for");
+
+  await writeFile(join(editor.folder, "VID_20260704_151000_00_002.insv"), insvFile({ durationSeconds: 10 }));
+  await page.getByRole("button", { name: "Check for new Recordings" }).click();
+  await moments.getByRole("button", { name: /Look at the new stills for at most/ }).click({ timeout: 20_000 });
+  await expect(moments.getByRole("status")).toContainText("Claude proposed 2 Moments for");
+  await expect(moments.getByRole("list", { name: "Proposals" }).getByRole("listitem")).toHaveCount(2);
   await editor.close();
 });
