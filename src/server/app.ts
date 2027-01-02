@@ -3,7 +3,8 @@ import { Hono } from "hono";
 import { access } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
-import type { ApiError, FolderContents, FolderListing, Outing } from "../api.ts";
+import type { Analysis, ApiError, FolderContents, FolderListing, Outing, Still } from "../api.ts";
+import { Analyses } from "../analysis/analyses.ts";
 import { InvalidSetup, OutingStore } from "../outings/outingStore.ts";
 import { listRecordings } from "../recordings/listRecordings.ts";
 import { type Stitcher, StitchingError } from "../stitching/stitcher.ts";
@@ -21,7 +22,10 @@ export interface AppOptions {
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
-export function createApp({ homeFolder, pageFolder, dataFolder, stitcher }: AppOptions): Hono {
+export function createApp(
+  { homeFolder, pageFolder, dataFolder, stitcher }: AppOptions,
+  analyses = new Analyses(dataFolder, stitcher),
+): Hono {
   const app = new Hono();
   const outings = new OutingStore(dataFolder);
 
@@ -85,6 +89,35 @@ export function createApp({ homeFolder, pageFolder, dataFolder, stitcher }: AppO
     return outing ? c.json<Outing>(outing) : c.json<ApiError>({ error: NO_SUCH_OUTING }, 404);
   });
 
+  app.get("/api/outings/:id/analysis", async (c) => {
+    const outing = await outings.get(c.req.param("id"));
+    if (!outing) return c.json<ApiError>({ error: NO_SUCH_OUTING }, 404);
+    return c.json<Analysis>(await analyses.get(outing.id));
+  });
+
+  app.post("/api/outings/:id/analysis/:action{start|stop}", async (c) => {
+    const outing = await outings.get(c.req.param("id"));
+    if (!outing) return c.json<ApiError>({ error: NO_SUCH_OUTING }, 404);
+    if (c.req.param("action") === "start") await analyses.start(outing.id);
+    else await analyses.stop(outing.id);
+    return c.json<Analysis>(await analyses.get(outing.id));
+  });
+
+  app.get("/api/outings/:id/stills", async (c) => {
+    const outing = await outings.get(c.req.param("id"));
+    if (!outing) return c.json<ApiError>({ error: NO_SUCH_OUTING }, 404);
+    return c.json<Still[]>(await analyses.stills(outing.id));
+  });
+
+  app.get("/api/outings/:id/still", async (c) => {
+    const outing = await outings.get(c.req.param("id"));
+    if (!outing) return c.json<ApiError>({ error: NO_SUCH_OUTING }, 404);
+    const { recording = "", seconds } = c.req.query();
+    const still = await analyses.picture(outing.id, recording, Number(seconds));
+    if (!still) return c.json<ApiError>({ error: "There is no such still" }, 404);
+    return c.body(still, 200, { "Content-Type": "image/jpeg", "Cache-Control": "no-store" });
+  });
+
   app.use(serveStatic({ root: pageFolder }));
 
   app.onError((error, c) => {
@@ -96,6 +129,7 @@ export function createApp({ homeFolder, pageFolder, dataFolder, stitcher }: AppO
     if (code === "EACCES" || code === "EPERM") {
       return c.json<ApiError>({ error: "The editor isn't allowed to read this folder" }, 403);
     }
+    if (code === "ENOSPC") return c.json<ApiError>({ error: "There isn't enough room on this Mac" }, 507);
     console.error(error);
     return c.json<ApiError>({ error: "Something went wrong in the editor" }, 500);
   });

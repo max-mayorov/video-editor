@@ -11,35 +11,13 @@ struct SphereStream {
 
   /// Returns when the Recording ends. Waits whenever `output` does, so a paused viewer costs no work.
   static func write(recording path: String, from start: Double, to output: FileHandle) async throws {
-    let trailer = try Trailer(path: path)
-    // The file is an MP4 in all but name.
-    let asset = AVURLAsset(
-      url: URL(fileURLWithPath: path), options: [AVURLAssetOverrideMIMETypeKey: "video/mp4"])
-    let lensTracks = try await asset.loadTracks(withMediaType: .video)
-    guard lensTracks.count == 2 else { throw StitcherError("The Recording doesn't have a video for each lens") }
-    let lensSize = Int(try await lensTracks[0].load(.naturalSize).width)
-    let duration = try await asset.load(.duration)
+    let recording = try await Recording(path: path)
+    let asset = recording.asset
     let from = CMTime(seconds: start, preferredTimescale: 30000)
-    guard start >= 0, from < duration else { throw StitcherError("The Recording is shorter than that") }
-    let range = CMTimeRange(start: from, end: duration)
-
-    let renderer = try SphereRenderer(
-      lenses: try readLenses(trailer.lensValues, size: Double(lensSize)), lensSize: lensSize,
-      steadiness: Steadiness(trailer))
-
-    let videoReader = try AVAssetReader(asset: asset)
-    videoReader.timeRange = range
-    let lensOutputs = lensTracks.map { track in
-      let frames = AVAssetReaderTrackOutput(
-        track: track,
-        outputSettings: [
-          kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-          kCVPixelBufferMetalCompatibilityKey as String: true,
-        ])
-      frames.alwaysCopiesSampleData = false
-      videoReader.add(frames)
-      return frames
-    }
+    guard start >= 0, from < recording.duration else { throw StitcherError("The Recording is shorter than that") }
+    let range = CMTimeRange(start: from, end: recording.duration)
+    let renderer = recording.renderer
+    let (videoReader, lensOutputs) = try recording.frames(in: range)
 
     let segments = SegmentWriter(output: output)
     let writer = AVAssetWriter(contentType: .mpeg4Movie)

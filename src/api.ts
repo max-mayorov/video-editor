@@ -32,6 +32,43 @@ export interface FolderListing {
   subfolders: { name: string; path: string }[];
 }
 
+/**
+ * GET /api/outings/:id/analysis tells how far the analysis of an Outing has got. It goes on without the
+ * page. POST /api/outings/:id/analysis/start starts or continues it, and …/stop stops it. Work that is
+ * done is never repeated, and Recordings that failed are tried again.
+ */
+export interface Analysis {
+  /** An Outing is waiting while another one is being analysed. */
+  state: "not started" | "waiting" | "running" | "stopped" | "finished" | "failed";
+  /** Why nothing could be analysed at all, when it failed. */
+  error: string | null;
+  /** Empty until the Recordings have been found. */
+  recordings: RecordingAnalysis[];
+  /** A guess, once there is enough to base it on. */
+  secondsLeft: number | null;
+}
+
+export interface RecordingAnalysis {
+  name: string;
+  stillsTaken: number;
+  stillsPlanned: number;
+  /** Why this Recording couldn't be analysed, or only in part. */
+  error: string | null;
+}
+
+/**
+ * GET /api/outings/:id/stills lists the stills taken so far, in the order of the Outing's Recordings.
+ * GET /api/outings/:id/still?recording=…&seconds=… is the picture: a JPEG of the whole sphere, laid out
+ * as in `StitchedVideo`.
+ */
+export interface Still {
+  recording: string;
+  /** From the start of the Recording. */
+  seconds: number;
+  /** When it was filmed, by the camera's clock, as in `Recording.recordedAt`. */
+  takenAt: string | null;
+}
+
 export interface ApiError {
   error: string;
 }

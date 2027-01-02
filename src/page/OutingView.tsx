@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Outing, Recording } from "../api.ts";
+import { AnalysisPanel } from "./AnalysisPanel.tsx";
 import { FolderPicker } from "./FolderPicker.tsx";
 import { formatLength, languageName } from "./format.ts";
 import { changeOuting, getOuting, messageOf } from "./localApp.ts";
@@ -102,6 +103,7 @@ export function OutingView({ id, onClose }: { id: string; onClose: () => void })
         }}
       />
       {error !== null && <p role="alert">{error}</p>}
+      <AnalysisPanel outingId={outing.id} />
       <RecordingList
         key={outing.folder}
         folder={outing.folder}

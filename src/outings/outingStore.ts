@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { MAX_TARGET_LENGTH_SECONDS, type Outing, SPOKEN_LANGUAGES, type SpokenLanguage } from "../api.ts";
+import { isCode, saveFile } from "../files.ts";
 
 /** The setup of an Outing can't be used as it is. The message tells the user why. */
 export class InvalidSetup extends Error {}
@@ -84,12 +85,7 @@ export class OutingStore {
   }
 
   private async save(outing: Outing): Promise<void> {
-    await mkdir(this.folder, { recursive: true });
-    // Writing a new file and then renaming it means a crash can never leave half an Outing behind.
-    const file = this.fileOf(outing.id);
-    const unfinished = `${file}.${randomUUID()}.tmp`;
-    await writeFile(unfinished, JSON.stringify(outing, null, 2));
-    await rename(unfinished, file);
+    await saveFile(this.fileOf(outing.id), JSON.stringify(outing, null, 2));
   }
 
   private fileOf(id: string): string {
@@ -125,8 +121,4 @@ function checkTargetLength(seconds: unknown): number {
     throw new InvalidSetup("The Target Length must be a whole number of seconds, up to 2 hours");
   }
   return seconds;
-}
-
-function isCode(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code;
 }
