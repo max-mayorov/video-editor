@@ -166,3 +166,8 @@ select {
 input.minutes {
   width: 5rem;
 }
+
+progress {
+  width: 100%;
+  accent-color: var(--accent);
+}

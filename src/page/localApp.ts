@@ -1,4 +1,4 @@
-import type { ApiError, FolderContents, FolderListing, Outing, OutingChanges, OutingSetup } from "../api.ts";
+import type { Analysis, ApiError, FolderContents, FolderListing, Outing, OutingChanges, OutingSetup } from "../api.ts";
 
 /** What the local app refused, with its message for the user. */
 export class LocalAppError extends Error {
@@ -43,6 +43,14 @@ export const createOuting = (setup: OutingSetup) => send<Outing>("POST", "/api/o
 
 export const changeOuting = (id: string, changes: OutingChanges) =>
   send<Outing>("PATCH", `/api/outings/${encodeURIComponent(id)}`, {}, changes);
+
+export const getAnalysis = (id: string) => send<Analysis>("GET", `/api/outings/${encodeURIComponent(id)}/analysis`);
+
+export const startAnalysis = (id: string) =>
+  send<Analysis>("POST", `/api/outings/${encodeURIComponent(id)}/analysis/start`, {}, {});
+
+export const stopAnalysis = (id: string) =>
+  send<Analysis>("POST", `/api/outings/${encodeURIComponent(id)}/analysis/stop`, {}, {});
 
 /** The stitched video of a Recording, from a time in it to its end. */
 export const getVideo = (folder: string, recording: string, start: number, signal: AbortSignal) =>

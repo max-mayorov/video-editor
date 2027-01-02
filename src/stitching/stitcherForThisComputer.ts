@@ -12,12 +12,11 @@ const OLDEST_KERNEL = 24;
 
 export function stitcherForThisComputer(): Stitcher {
   if (process.platform !== "darwin" || process.arch !== "arm64" || Number.parseInt(release()) < OLDEST_KERNEL) {
-    return {
-      stitch: () =>
-        Promise.reject(
-          new StitchingError("Recordings can only be played on a Mac with Apple Silicon and macOS 15 or newer"),
-        ),
-    };
+    return macStitcher(() =>
+      Promise.reject(
+        new StitchingError("Recordings can only be stitched on a Mac with Apple Silicon and macOS 15 or newer"),
+      ),
+    );
   }
   let building: Promise<string> | undefined;
   return macStitcher(() => {

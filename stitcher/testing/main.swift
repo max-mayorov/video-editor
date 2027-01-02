@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Foundation
 import simd
 
@@ -8,6 +9,7 @@ import simd
 //                            Adding "chained" leaves out the directory of records, as older files do,
 //                            and "silent" leaves out the sound.
 // testing look <video.mp4>   Prints what a stitched video shows, as JSON.
+// testing look <still.jpg>   Prints what a still shows, in the same way.
 //
 // The colour of everything in the made-up world says in which direction it is, so any pixel of a
 // stitched picture tells whether it's the right one.
@@ -247,6 +249,7 @@ struct Look: Encodable {
 }
 
 func look(at path: String) async throws -> Look {
+  if path.hasSuffix(".jpg") { return Look(hasSound: false, pictures: [Look.Picture(time: 0, points: try lookAtStill(path))]) }
   let asset = AVURLAsset(url: URL(fileURLWithPath: path))
   let reader = try AVAssetReader(asset: asset)
   let frames = AVAssetReaderTrackOutput(
@@ -257,32 +260,49 @@ func look(at path: String) async throws -> Look {
   var pictures: [Look.Picture] = []
   while let sample = frames.copyNextSampleBuffer() {
     guard let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
-    CVPixelBufferLockBaseAddress(picture, .readOnly)
-    defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
-    let base = CVPixelBufferGetBaseAddress(picture)!
-    let width = CVPixelBufferGetWidth(picture)
-    let height = CVPixelBufferGetHeight(picture)
-    var points: [Look.Point] = []
-    for yaw in stride(from: -165.0, through: 165, by: 30) {
-      for pitch in stride(from: -60.0, through: 60, by: 30) {
-        let x = Int((yaw / 360 + 0.5) * Double(width))
-        let y = Int((0.5 - pitch / 180) * Double(height))
-        // A single pixel's colour is only good for half a degree, so this takes the average of some.
-        var sum = Vector.zero
-        for row in y - 12..<y + 12 {
-          let pixels = (base + row * CVPixelBufferGetBytesPerRow(picture)).assumingMemoryBound(to: SIMD4<UInt8>.self)
-          for pixel in (x - 12..<x + 12).map({ pixels[$0] }) {
-            sum += Vector(Double(pixel.z), Double(pixel.y), Double(pixel.x)) / 255 - 0.5
-          }
-        }
-        let shows = simd_normalize(sum)
-        points.append(Look.Point(yaw: yaw, pitch: pitch, shows: [shows.x, shows.y, shows.z]))
-      }
-    }
-    pictures.append(Look.Picture(time: CMSampleBufferGetPresentationTimeStamp(sample).seconds, points: points))
+    pictures.append(
+      Look.Picture(time: CMSampleBufferGetPresentationTimeStamp(sample).seconds, points: points(in: picture)))
   }
   if let error = reader.error { throw error }
   return Look(hasSound: try await !asset.loadTracks(withMediaType: .audio).isEmpty, pictures: pictures)
+}
+
+func lookAtStill(_ path: String) throws -> [Look.Point] {
+  guard let still = CIImage(contentsOf: URL(fileURLWithPath: path)) else { fatalError("This is not a picture") }
+  var picture: CVPixelBuffer?
+  CVPixelBufferCreate(
+    nil, Int(still.extent.width), Int(still.extent.height), kCVPixelFormatType_32BGRA,
+    [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &picture)
+  // The colours have to come out as they are in the file.
+  CIContext().render(still, to: picture!, bounds: still.extent, colorSpace: still.colorSpace)
+  return points(in: picture!)
+}
+
+func points(in picture: CVPixelBuffer) -> [Look.Point] {
+  CVPixelBufferLockBaseAddress(picture, .readOnly)
+  defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
+  let base = CVPixelBufferGetBaseAddress(picture)!
+  let width = CVPixelBufferGetWidth(picture)
+  let height = CVPixelBufferGetHeight(picture)
+  // A single pixel's colour is only good for half a degree, so this takes the average of some.
+  let reach = width / 320
+  var points: [Look.Point] = []
+  for yaw in stride(from: -165.0, through: 165, by: 30) {
+    for pitch in stride(from: -60.0, through: 60, by: 30) {
+      let x = Int((yaw / 360 + 0.5) * Double(width))
+      let y = Int((0.5 - pitch / 180) * Double(height))
+      var sum = Vector.zero
+      for row in y - reach..<y + reach {
+        let pixels = (base + row * CVPixelBufferGetBytesPerRow(picture)).assumingMemoryBound(to: SIMD4<UInt8>.self)
+        for pixel in (x - reach..<x + reach).map({ pixels[$0] }) {
+          sum += Vector(Double(pixel.z), Double(pixel.y), Double(pixel.x)) / 255 - 0.5
+        }
+      }
+      let shows = simd_normalize(sum)
+      points.append(Look.Point(yaw: yaw, pitch: pitch, shows: [shows.x, shows.y, shows.z]))
+    }
+  }
+  return points
 }
 
 let arguments = CommandLine.arguments

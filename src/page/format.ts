@@ -18,3 +18,10 @@ export function formatLength(durationSeconds: number): string {
 export function languageName(code: string): string {
   return SPOKEN_LANGUAGES.find((language) => language.code === code)?.name ?? code;
 }
+
+export function formatTimeLeft(seconds: number): string {
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes <= 1) return "less than a minute left";
+  if (minutes < 60) return `about ${minutes} minutes left`;
+  return `about ${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
+}

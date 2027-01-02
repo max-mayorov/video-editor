@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
 import type { AddressInfo } from "node:net";
+import { Analyses } from "../analysis/analyses.ts";
 import { type AppOptions, createApp } from "./app.ts";
 
 export interface RunningServer {
@@ -8,22 +9,32 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-/** Starts the app so that only this computer can reach it. Port 0 picks a free port. */
+/**
+ * Starts the app so that only this computer can reach it, and goes on with analyses that were interrupted.
+ * Port 0 picks a free port.
+ */
 export function startServer(options: AppOptions & { port: number }): Promise<RunningServer> {
+  const analyses = new Analyses(options.dataFolder, options.stitcher);
   return new Promise((resolve, reject) => {
     const server = serve(
-      { fetch: createApp(options).fetch, hostname: "127.0.0.1", port: options.port },
+      { fetch: createApp(options, analyses).fetch, hostname: "127.0.0.1", port: options.port },
       (address) => {
+        // Only now, because the editor may turn out to be running already.
+        analyses.resume().catch((error: unknown) => {
+          console.error("Interrupted analyses can't go on", error);
+        });
         resolve({
           url: `http://127.0.0.1:${address.port}`,
           address,
-          close: () =>
-            new Promise((done, failed) => {
+          close: async () => {
+            await new Promise<void>((done, failed) => {
               server.close((error) => {
                 if (error) failed(error);
                 else done();
               });
-            }),
+            });
+            await analyses.interrupt();
+          },
         });
       },
     );

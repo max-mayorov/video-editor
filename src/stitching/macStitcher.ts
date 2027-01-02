@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { once } from "node:events";
 import type { Readable } from "node:stream";
 import type { Stitcher } from "./stitcher.ts";
@@ -15,18 +15,12 @@ export function macStitcher(getProgram: () => Promise<string>): Stitcher {
       const child = spawn(await getProgram(), ["sphere", recordingPath, String(startSeconds)], {
         stdio: ["ignore", "pipe", "pipe"],
       });
-      const { stdout: video, stderr } = child;
+      const { stdout: video } = child;
       // A paused program waits for room to write, so it only notices that it can stop when told.
       video.once("close", () => child.kill());
 
-      let complaint = "";
-      stderr.setEncoding("utf8").on("data", (text: string) => {
-        complaint += text;
-      });
-      const failed = once(child, "close").then(([code]) => {
-        if (complaint) console.error(`Stitching stopped: ${complaint.trim()}`);
-        // Code 1 comes with a reason that is written for the user.
-        throw new StitchingError(code === 1 && complaint ? complaint.trim() : "Stitching stopped unexpectedly");
+      const failed = ended(child).then((problem) => {
+        throw problem ?? new StitchingError(STOPPED);
       });
       // Once the video has started, a failure only shows as a video that ends early.
       failed.catch(() => undefined);
@@ -34,7 +28,56 @@ export function macStitcher(getProgram: () => Promise<string>): Stitcher {
       if (video.readableLength === 0) await failed;
       return { type: typeOf(video), video };
     },
+
+    async *takeStills(recordingPath, times, signal) {
+      const program = await getProgram();
+      signal.throwIfAborted();
+      const child = spawn(program, ["stills", recordingPath, ...times.map(String)], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const end = ended(child);
+      end.catch(() => undefined);
+      const stop = () => child.kill();
+      signal.addEventListener("abort", stop);
+      try {
+        yield* stillsIn(child.stdout);
+        const problem = await end;
+        if (problem) throw problem;
+      } finally {
+        signal.removeEventListener("abort", stop);
+        stop();
+      }
+    },
   };
+}
+
+const STOPPED = "Stitching stopped unexpectedly";
+
+/** Resolves when the program ends, with the reason if it couldn't do its work. */
+async function ended(child: ChildProcessByStdio<null, Readable, Readable>): Promise<StitchingError | null> {
+  let complaint = "";
+  child.stderr.setEncoding("utf8").on("data", (text: string) => {
+    complaint += text;
+  });
+  const [code] = (await once(child, "close")) as [number | null];
+  if (complaint) console.error(`Stitching stopped: ${complaint.trim()}`);
+  if (code === 0) return null;
+  // Code 1 comes with a reason that is written for the user.
+  return new StitchingError(code === 1 && complaint ? complaint.trim() : STOPPED);
+}
+
+/** Takes apart what Stills.swift writes: the length of each still, and then the still. */
+async function* stillsIn(output: Readable): AsyncGenerator<Buffer> {
+  let received = Buffer.alloc(0);
+  for await (const chunk of output as AsyncIterable<Buffer>) {
+    received = Buffer.concat([received, chunk]);
+    while (received.length >= 4) {
+      const end = 4 + received.readUInt32LE(0);
+      if (received.length < end) break;
+      yield received.subarray(4, end);
+      received = received.subarray(end);
+    }
+  }
 }
 
 /** Browsers refuse a video with other tracks than it was said to have, and a Recording can be without sound. */

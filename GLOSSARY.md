@@ -12,6 +12,10 @@ _Avoid_: Project, session, shoot
 An original 360 video file from the camera, belonging to an **Outing**.
 _Avoid_: Clip, source, raw
 
+**Still**:
+A small picture of everything around the camera at one time in a **Recording**. **Moments** are found by looking at **Stills**.
+_Avoid_: Frame, thumbnail, screenshot
+
 **Moment**:
 A stretch of time in an **Outing** together with one **Subject**. Two **Subjects** at the same time are two **Moments**, so **Moments** can overlap.
 _Avoid_: Highlight, scene, clip
