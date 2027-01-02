@@ -1,6 +1,6 @@
 import type { Message, MessageBatchIndividualResponse } from "@anthropic-ai/sdk/resources/messages";
 import "./noRealClaude.ts";
-import type { Claude, ClaudeRequest } from "../src/claude/claude.ts";
+import { type Claude, ClaudeError, type ClaudeRequest } from "../src/claude/claude.ts";
 import { shownIn } from "./standInStitcher.ts";
 
 /** A still that a request showed, in the order they were shown. */
@@ -40,6 +40,8 @@ export interface StandInOptions {
   failure?: Error;
   /** Stops the answers to requests that show this still for another reason than being done. */
   interrupted?: { still: ShownStill; reason: NonNullable<Message["stop_reason"]> };
+  /** Makes the waiting for a batch of this model fail, like when the key was revoked. */
+  lockedModel?: string;
   /** Doesn't have any batch any more, like Claude after some weeks. */
   isForgetful?: boolean;
   /** What the answers say instead of a list of Moments. */
@@ -69,6 +71,7 @@ export function standInClaude(options: StandInOptions = {}): StandInClaude {
       if (!batch || !options.answer) throw new Error(`There is no batch ${batchId}`);
       if (options.isSlow) await untilAborted(signal);
       signal.throwIfAborted();
+      if (batch.requests.some(({ params }) => params.model === options.lockedModel)) throw new ClaudeError("Check the key");
       if (options.isForgetful) return null;
       const { answer } = options;
       return batch.requests.map(({ customId, params }): MessageBatchIndividualResponse => {

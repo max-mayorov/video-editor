@@ -172,7 +172,12 @@ function reasonIn(error: APIError): string {
 function isNeverConnected(error: unknown): boolean {
   if (!(error instanceof APIConnectionError)) return false;
   for (let cause: unknown = error.cause; cause instanceof Error; cause = cause.cause) {
-    if ("syscall" in cause && typeof cause.syscall === "string" && CONNECTING.has(cause.syscall)) return true;
+    // One for each address of the host.
+    if (cause instanceof AggregateError) return cause.errors.length > 0 && cause.errors.every(isConnecting);
+    if (isConnecting(cause)) return true;
   }
   return false;
 }
+
+const isConnecting = (cause: unknown) =>
+  cause instanceof Error && "syscall" in cause && typeof cause.syscall === "string" && CONNECTING.has(cause.syscall);

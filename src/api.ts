@@ -95,7 +95,8 @@ export interface Proposing {
   /**
    * What it will cost to look at the stills that Claude hasn't looked at yet: all of them before it starts, those that
    * are left after it failed, and those that were added after it finished. After a failure it can also be only for
-   * checking the Moments that were found. Null when nothing of that is left, and while it is under way.
+   * checking the Moments that were found. Null when nothing of that is left, and while it is under way or
+   * answers that are already counted as spent can still be fetched.
    */
   estimate: CostEstimate | null;
   /** What has been spent on this Outing so far, counting requests whose cost isn't known yet as the most they can cost. */

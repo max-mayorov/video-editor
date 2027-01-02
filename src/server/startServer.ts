@@ -10,6 +10,9 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
+/** How long requests that are under way can take to finish when the app stops. */
+const MS_TO_FINISH_ANSWERS = 1000;
+
 /**
  * Starts the app so that only this computer can reach it, and goes on with analyses that were interrupted.
  * Port 0 picks a free port.
@@ -33,7 +36,12 @@ export function startServer(options: AppOptions & { port: number }): Promise<Run
           address,
           close: async () => {
             await new Promise<void>((done, failed) => {
+              // A connection that an open page keeps, even one it never used, would otherwise keep the app from stopping.
+              const hangUp = setTimeout(() => {
+                if ("closeAllConnections" in server) server.closeAllConnections();
+              }, MS_TO_FINISH_ANSWERS);
               server.close((error) => {
+                clearTimeout(hangUp);
                 if (error) failed(error);
                 else done();
               });

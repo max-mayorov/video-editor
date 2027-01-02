@@ -184,12 +184,14 @@ export class Proposals {
         if (!saved && stills.length === 0) throw new ClaudeError("The stills have to be taken first");
         const spentUsd = total(await this.spending(outingId));
         const estimate = await this.estimate(outingId, saved, stills, spentUsd);
-        if (!estimate) return;
-        if (estimate.mostUsd === 0) throw new ClaudeError(NOTHING_LEFT);
-        if (typeof agreedUsd !== "number" || !(estimate.mostUsd <= agreedUsd)) {
-          throw new ClaudeError("The cost has changed. Look at it again before you agree.");
+        if (!estimate && saved?.state !== "failed") return;
+        if (estimate) {
+          if (estimate.mostUsd === 0) throw new ClaudeError(NOTHING_LEFT);
+          if (typeof agreedUsd !== "number" || !(estimate.mostUsd <= agreedUsd)) {
+            throw new ClaudeError("The cost has changed. Look at it again before you agree.");
+          }
+          limitUsd = Math.min(CAP_USD, spentUsd + agreedUsd);
         }
-        limitUsd = Math.min(CAP_USD, spentUsd + agreedUsd);
       }
       await this.save(outingId, {
         sent: [],
@@ -300,7 +302,7 @@ export class Proposals {
 
     await this.send(outingId, saved, SHORTLIST, problems, signal, async (stills, tokens, leftUsd) => {
       const sent = new Set(saved.sent.flatMap(({ checks }) => checks.map(({ found }) => found.id)));
-      const found = toCheck(saved, stills).filter(({ id }) => !sent.has(id));
+      const found = toCheck(saved, stills);
       const plan = shortlistPlan(found, stills, tokens, recordingsOf(stills), leftUsd);
       if (found.length > 0 && plan.length === 0) {
         problems.add(NOTHING_LEFT);
@@ -444,13 +446,17 @@ export class Proposals {
     }
   }
 
-  /** What it costs to look at the stills that are left, or null when there is nothing left to do. */
+  /**
+   * What it costs to look at the stills that are left. Null when there is nothing left to do, and while answers that
+   * are paid for can still be fetched, which has to be possible whatever is left of the cap.
+   */
   private async estimate(
     outingId: string,
     saved: SavedProposing | null,
     stills: StillRef[],
     spentUsd: number,
   ): Promise<CostEstimate | null> {
+    if (saved?.sent.some(({ batch }) => batch !== null)) return null;
     const left = saved ? notLookedAt(stills, saved) : stills;
     const unchecked = saved ? toCheck(saved, stills) : [];
     if (left.length === 0 && unchecked.length === 0) return null;
@@ -620,9 +626,11 @@ function notLookedAt(stills: StillRef[], { lookedAt, sent }: SavedProposing): St
   );
 }
 
-/** What the first model found and the stronger one can still check, because its Recording is still there. */
-const toCheck = ({ unchecked }: SavedProposing, stills: StillRef[]) =>
-  unchecked.filter((found) => stillsOf(found, stills).length > 0);
+/** What the first model found, wasn't sent to the stronger one, and can be, because its Recording is still there. */
+function toCheck({ unchecked, sent }: SavedProposing, stills: StillRef[]): FoundMoment[] {
+  const sentIds = new Set(sent.flatMap(({ batch, checks }) => (batch === null ? [] : checks.map(({ found }) => found.id))));
+  return unchecked.filter((found) => !sentIds.has(found.id) && stillsOf(found, stills).length > 0);
+}
 
 const recordingsOf = (stills: StillRef[]) => [...new Set(stills.map(({ recording }) => recording))];
 

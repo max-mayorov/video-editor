@@ -83,6 +83,16 @@ test("knows that a batch wasn't taken when Claude couldn't be connected to", asy
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
 
+test("knows that a batch wasn't taken when none of Claude's addresses could be connected to", async () => {
+  const refused = () => Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED", syscall: "connect" });
+  const cause = Object.assign(new AggregateError([refused(), refused()]), { code: "ECONNREFUSED" });
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("fetch failed", { cause })));
+  claude = claudeOnThisMac({ msBetweenLooks: 1 });
+
+  expect(await errorOf(submit())).toBeInstanceOf(NotSentError);
+  vi.unstubAllGlobals();
+});
+
 test("sends a batch again when Claude was too busy to take it", async () => {
   answers = [fails(429), fails(429), says(200, { id: "msgbatch_1" })];
 

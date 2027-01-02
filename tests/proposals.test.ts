@@ -657,3 +657,32 @@ test("keeps what it found when the Outing is analysed again before it is checked
 
   await app.reaches(id, { state: "finished", proposals: [{ subject: "The lake below the pass" }] });
 });
+
+test.each(["claude-haiku-5-5", "claude-sonnet-5-6"])(
+  "can always fetch answers of %s that it paid for, also when nothing more can be sent",
+  async (lockedModel) => {
+    const sights = Array.from({ length: 180 }, (_, minute): Sight => ({
+      ...lake,
+      from: minute * 60,
+      to: minute * 60 + 10,
+      subject: `Sight ${minute}`,
+    }));
+    const options: StandInOptions = { answer: seeing(sights), lockedModel };
+    const claude = standInClaude(options);
+    const app = await startApp(await newDataFolder(), claude);
+    const id = await app.analysed(await folderWith({ [first]: insvFile({ durationSeconds: 180 * 60 }) }));
+    await app.agree(id);
+    await app.reaches(id, { state: "failed", error: "Check the key", estimate: null });
+    const sentBefore = claude.batches.length;
+
+    delete options.lockedModel;
+    expect(await app.startWith(id, { agreedUsd: null })).toMatchObject({ status: 200 });
+
+    const { proposals, spentUsd } = await app.reaches(id, { state: "finished" });
+    expect(proposals.length).toBeGreaterThan(0);
+    expect(spentUsd).toBeLessThanOrEqual(1);
+    expect(claude.batches).toHaveLength(2);
+    expect(sentBefore).toBe(lockedModel === "claude-haiku-5-5" ? 1 : 2);
+  },
+  30_000,
+);
