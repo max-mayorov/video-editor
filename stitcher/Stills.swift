@@ -39,7 +39,8 @@ struct Stills {
   ) throws -> Data {
     let start = CMTime(seconds: time, preferredTimescale: 30000)
     guard time >= 0, start < recording.duration else { throw StitcherError("The Recording is shorter than that") }
-    let (reader, lenses) = try recording.frames(in: CMTimeRange(start: start, end: recording.duration))
+    let frame = recording.startOfFrame(at: start)
+    let (reader, lenses) = try recording.frames(in: CMTimeRange(start: frame, end: recording.duration))
     guard reader.startReading() else {
       throw reader.error ?? StitcherError("The Recording's video can't be read")
     }
@@ -49,7 +50,7 @@ struct Stills {
     guard frames.count == 2 else { throw reader.error ?? StitcherError("The Recording's video can't be read") }
 
     // The full size comes first, because skipping pixels would make a small picture ragged.
-    try recording.renderer.render(frames, at: CMSampleBufferGetPresentationTimeStamp(samples[0]).seconds, into: sphere)
+    try recording.renderer.render(frames, at: frame.seconds, into: sphere)
     let small = CIImage(cvPixelBuffer: sphere)
       .clampedToExtent()
       .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: Double(width) / Double(SphereStream.width)])

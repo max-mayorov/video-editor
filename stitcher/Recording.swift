@@ -23,6 +23,12 @@ struct Recording {
       steadiness: Steadiness(trailer))
   }
 
+  /// The exact time of the frame that is showing at a time. A reader that starts in the middle of a frame
+  /// gives its own start as the time of that frame, and then the camera's motion would be read too late.
+  func startOfFrame(at time: CMTime) -> CMTime {
+    lensTracks[0].makeSampleCursor(presentationTimeStamp: time)?.presentationTimeStamp ?? time
+  }
+
   /// A reader that still has to be started, and the frames that each lens gets from it.
   func frames(in range: CMTimeRange) throws -> (reader: AVAssetReader, lenses: [AVAssetReaderTrackOutput]) {
     let reader = try AVAssetReader(asset: asset)
