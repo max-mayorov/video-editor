@@ -21,6 +21,7 @@ test("the user starts the analysis, closes the page, and finds out later how it 
   await page.getByRole("button", { name: "Start a new Outing" }).click();
   await page.getByRole("button", { name: "Alps" }).click();
   await page.getByRole("button", { name: "Use this folder" }).click();
+  await page.getByLabel("Spoken language").selectOption({ label: "German" });
   await page.getByRole("button", { name: "Save the Outing" }).click();
   await page.getByRole("button", { name: "Analyse the Outing" }).click();
   await expect(page.getByRole("status")).toHaveText("3 of 10 stills taken");
