@@ -14,6 +14,7 @@
     "test:browser": "vite build --logLevel warn && playwright test"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@hono/node-server": "^2.2.0",
     "hono": "^5.0.8",
     "react": "^19.3.1",

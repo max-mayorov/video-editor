@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Recording } from "../api.ts";
+import type { Direction, Recording } from "../api.ts";
 import { formatLength } from "./format.ts";
 import { messageOf } from "./localApp.ts";
-import { type Direction, SphereView, turn, VIEW_WIDTH } from "./sphereView.ts";
+import { SphereView, turn, VIEW_WIDTH } from "./sphereView.ts";
 import { streamVideo, type VideoStream } from "./videoStream.ts";
 
 /** Sliding along the time bar asks for many times in a row. Only the one it rests on is stitched. */

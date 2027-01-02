@@ -7,7 +7,7 @@ import { listRecordings } from "../recordings/listRecordings.ts";
 import { type Stitcher, StitchingError } from "../stitching/stitcher.ts";
 
 /** Short enough that a Moment can't easily fall between two stills. Later steps can use fewer of them. */
-const SECONDS_BETWEEN_STILLS = 2;
+export const SECONDS_BETWEEN_STILLS = 2;
 
 /** What is saved about an Outing's analysis. Which stills are done shows from the stills themselves. */
 interface SavedAnalysis {
@@ -150,6 +150,17 @@ export class Analyses {
       ),
     );
     return stills.flat();
+  }
+
+  /** By the names of the Recordings, in their order. Another file with the same name has another version. */
+  async files(outingId: string): Promise<Map<string, { version: string; durationSeconds: number }>> {
+    const recordings = (await this.read(outingId))?.recordings ?? [];
+    return new Map(
+      recordings.map(({ name, sizeBytes, durationSeconds }) => [
+        name,
+        { version: `${sizeBytes} ${durationSeconds}`, durationSeconds },
+      ]),
+    );
   }
 
   /** The JPEG of a still, or null when there is no such still. */

@@ -11,6 +11,7 @@ A 360 camera video editor that automates most of the editing: it reviews footage
 - Recordings are only ever opened for reading.
 - `stitcher/` is the Swift program that stitches Recordings. The app builds it into `build/` the first time it's needed, which takes Apple's command line tools. It only runs on a Mac with Apple Silicon and macOS 15 or newer. Everything else sees it through `src/stitching/stitcher.ts`, and tests elsewhere use `tests/standInStitcher.ts`.
 - `tests/stitching.test.ts` is skipped on GitHub's Linux runners. Run `npm test` on a Mac after changing `stitcher/`.
+- Claude finds Moments through `src/claude/claude.ts`, with the key the official SDK finds on the Mac. Tests use `tests/standInClaude.ts` with prepared answers, and `tests/noRealClaude.ts` keeps them from reaching the real API. No test, script or agent run may call it. Models and prices are in `src/claude/models.ts`.
 - `BROWSER_CHANNEL=chrome npm run test:browser` uses the installed Chrome instead of Playwright's browser.
 
 ## Agent skills

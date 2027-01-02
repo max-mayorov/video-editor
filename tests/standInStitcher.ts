@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { Readable } from "node:stream";
 import { type Stitcher, StitchingError } from "../src/stitching/stitcher.ts";
+import { commentOf, jpegFile } from "./generatedFiles.ts";
 
 export interface StandInStitcher extends Stitcher {
   /** What it was asked for, in order. */
@@ -74,4 +75,13 @@ export function standInStills(
   return stitcher;
 }
 
-export const stillOf = (recording: string, seconds: number) => Buffer.from(`${recording} at ${seconds}`);
+/** A still as big as the real ones, with only a comment that says what it shows instead of a picture. */
+export const stillOf = (recording: string, seconds: number) => jpegFile(`${recording} at ${seconds}`, 1536, 768);
+
+/** What a still from `stillOf` shows. */
+export function shownIn(still: Uint8Array): { recording: string; seconds: number } {
+  const comment = commentOf(still);
+  const match = comment === null ? null : /^(.+) at (\d+(?:\.\d+)?)$/.exec(comment);
+  if (!match?.[1] || !match[2]) throw new Error("This isn't a still of the stand-in");
+  return { recording: match[1], seconds: Number(match[2]) };
+}

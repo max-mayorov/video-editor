@@ -91,3 +91,30 @@ export async function folderWith(files: Record<string, Buffer | string>): Promis
   await Promise.all(Object.entries(files).map(([name, content]) => writeFile(join(folder, name), content)));
   return folder;
 }
+
+/** Builds the start of a JPEG file that says how big its picture is, with a comment instead of the picture. */
+export function jpegFile(comment: string, width: number, height: number): Buffer {
+  const text = Buffer.from(comment);
+  const commentSegment = Buffer.alloc(4);
+  commentSegment.writeUInt16BE(0xfffe, 0);
+  commentSegment.writeUInt16BE(2 + text.length, 2);
+  const frame = Buffer.alloc(19);
+  frame.writeUInt16BE(0xffc0, 0);
+  frame.writeUInt16BE(17, 2);
+  frame.writeUInt8(8, 4);
+  frame.writeUInt16BE(height, 5);
+  frame.writeUInt16BE(width, 7);
+  frame.writeUInt8(3, 9);
+  for (let component = 0; component < 3; component += 1) {
+    frame.writeUInt8(component + 1, 10 + component * 3);
+    frame.writeUInt8(0x11, 11 + component * 3);
+  }
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), commentSegment, text, frame, Buffer.from([0xff, 0xd9])]);
+}
+
+/** The comment in a JPEG file from `jpegFile`, or null when it has none. */
+export function commentOf(jpeg: Uint8Array): string | null {
+  const file = Buffer.from(jpeg);
+  if (file.readUInt16BE(0) !== 0xffd8 || file.readUInt16BE(2) !== 0xfffe) return null;
+  return file.subarray(6, 4 + file.readUInt16BE(4)).toString();
+}

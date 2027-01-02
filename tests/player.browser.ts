@@ -4,6 +4,7 @@ import { startServer } from "../src/server/startServer.ts";
 import { StitchingError } from "../src/stitching/stitcher.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
 import { standInStitcher } from "./standInStitcher.ts";
+import { standInClaude } from "./standInClaude.ts";
 
 const name = "VID_20260704_140322_00_001.insv";
 const TYPE = 'video/webm; codecs="vp8,opus"';
@@ -74,6 +75,7 @@ async function openRecording(page: Page, folder: string, stitcher: ReturnType<ty
     pageFolder: join(import.meta.dirname, "../dist"),
     dataFolder: await folderWith({}),
     stitcher,
+    claude: standInClaude(),
     port: 0,
   });
   await page.goto(server.url);
