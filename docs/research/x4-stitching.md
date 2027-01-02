@@ -142,6 +142,7 @@ Analysis takes a still of the whole sphere every 2 seconds, as a 1536 x 768 JPEG
 
 - A Recording has a picture that can be decoded by itself every 20 frames, so a still needs at most 20 frames of each lens to be decoded, and only that part of the file to be read.
 - 35 stills from a 70-second Recording on the Mac's own disk took 5 seconds.
+- A whole Outing of 21 Recordings, 77 minutes and 82 GB, read from a network share, took 13 minutes for 2314 stills. They take up 390 MB.
 - All stills of a Recording come from one run of the stitcher, so its motion record is read and added up once.
 - The seam match normally follows on from the frame before. A still has none, so its seam is matched from scratch.
 
