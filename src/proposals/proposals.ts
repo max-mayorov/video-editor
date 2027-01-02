@@ -178,13 +178,15 @@ export class Proposals {
       const problem = await this.claude.problem();
       if (problem !== null) throw new ClaudeError(problem);
       const saved = await this.read(outingId);
+      // A failure that couldn't be saved counts too, such as on a full disk.
+      const isFailed = saved?.state === "failed" || this.unsavedFailures.has(outingId);
       let limitUsd = saved?.limitUsd ?? 0;
-      if (saved?.state !== "failed" || typeof agreedUsd === "number") {
+      if (!isFailed || typeof agreedUsd === "number") {
         const stills = await this.stillsToChooseFrom(outingId);
         if (!saved && stills.length === 0) throw new ClaudeError("The stills have to be taken first");
         const spentUsd = total(await this.spending(outingId));
         const estimate = await this.estimate(outingId, saved, stills, spentUsd);
-        if (!estimate && saved?.state !== "failed") return;
+        if (!estimate && !isFailed) return;
         if (estimate) {
           if (estimate.mostUsd === 0) throw new ClaudeError(NOTHING_LEFT);
           if (typeof agreedUsd !== "number" || !(estimate.mostUsd <= agreedUsd)) {
