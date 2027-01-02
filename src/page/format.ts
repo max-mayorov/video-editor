@@ -25,3 +25,9 @@ export function formatTimeLeft(seconds: number): string {
   if (minutes < 60) return `about ${minutes} minutes left`;
   return `about ${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
 }
+
+/** Claude bills in dollars. */
+export function formatUsd(usd: number): string {
+  if (usd > 0 && usd < 0.01) return "less than $0.01";
+  return `$${usd.toFixed(2)}`;
+}

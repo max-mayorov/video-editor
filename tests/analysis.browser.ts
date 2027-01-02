@@ -5,6 +5,7 @@ import { startServer } from "../src/server/startServer.ts";
 import { StitchingError } from "../src/stitching/stitcher.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
 import { standInStills } from "./standInStitcher.ts";
+import { standInClaude } from "./standInClaude.ts";
 
 const first = "VID_20260704_140322_00_001.insv";
 const second = "VID_20260704_151000_00_002.insv";
@@ -16,7 +17,7 @@ test("the user starts the analysis, closes the page, and finds out later how it 
   await writeFile(join(home, "Alps", second), insvFile({ durationSeconds: 10 }));
   const options = { homeFolder: home, dataFolder: await folderWith({}), pageFolder: join(import.meta.dirname, "../dist") };
 
-  const editor = await startServer({ ...options, stitcher: standInStills({ most: 3 }), port: 0 });
+  const editor = await startServer({ ...options, stitcher: standInStills({ most: 3 }), claude: standInClaude(), port: 0 });
   await page.goto(editor.url);
   await page.getByRole("button", { name: "Start a new Outing" }).click();
   await page.getByRole("button", { name: "Alps" }).click();
@@ -37,7 +38,7 @@ test("the user starts the analysis, closes the page, and finds out later how it 
   await editor.close();
 
   const failures = { [second]: new StitchingError("The picture is damaged") };
-  const restarted = await startServer({ ...options, stitcher: standInStills({ failures }), port: 0 });
+  const restarted = await startServer({ ...options, stitcher: standInStills({ failures }), claude: standInClaude(), port: 0 });
   await reopened.goto(restarted.url);
   await reopened.getByRole("button", { name: /Alps/ }).click();
   await reopened.getByRole("button", { name: "Continue" }).click();

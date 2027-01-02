@@ -1,10 +1,6 @@
-/** Where the view points, in degrees. Both are 0 when it looks along the camera's heading at the horizon. */
-export interface Direction {
-  /** To the right. */
-  yaw: number;
-  /** Upwards. */
-  pitch: number;
-}
+import type { Direction } from "../api.ts";
+
+export type { Direction };
 
 /** How much the flat view shows from left to right, in degrees. */
 export const VIEW_WIDTH = 90;

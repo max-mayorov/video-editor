@@ -10,6 +10,7 @@ import { macStitcher } from "../src/stitching/macStitcher.ts";
 import type { Analysis, Outing, Still } from "../src/api.ts";
 import type { Stitcher } from "../src/stitching/stitcher.ts";
 import { folderWith } from "./generatedFiles.ts";
+import { standInClaude } from "./standInClaude.ts";
 
 type Direction = [x: number, y: number, z: number];
 
@@ -51,6 +52,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the 
       pageFolder: folder,
       dataFolder: await folderWith({}),
       stitcher,
+      claude: standInClaude(),
     });
   }, 120_000);
 

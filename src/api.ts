@@ -69,6 +69,62 @@ export interface Still {
   takenAt: string | null;
 }
 
+/** The reasons a Moment may be interesting. */
+export const MOMENT_KINDS = ["scenery", "action", "reaction", "speech", "animal", "arrival and landmark"] as const;
+
+export type MomentKind = (typeof MOMENT_KINDS)[number];
+
+/** Where the flat view points, in degrees. Both are 0 when it looks along the camera's heading at the horizon. */
+export interface Direction {
+  /** To the right. */
+  yaw: number;
+  /** Upwards. */
+  pitch: number;
+}
+
+/**
+ * GET /api/outings/:id/proposals tells what finding Moments with Claude costs, how far it has got, and the Proposals it
+ * found. Nothing is sent to Claude until POST …/proposals/start with `{ agreedUsd }`, the most the user agreed to spend.
+ * It goes on without the page, also after a restart.
+ */
+export interface Proposing {
+  /** It is "not ready" until the stills have been taken. */
+  state: "not ready" | "not started" | "waiting" | "running" | "finished" | "failed";
+  /** What the user has to do before Claude can be used, such as giving the editor an API key. */
+  claudeProblem: string | null;
+  /** What it will cost, until it has started. */
+  estimate: CostEstimate | null;
+  /** What has been spent on this Outing so far, counting requests whose cost isn't known yet as the most they can cost. */
+  spentUsd: number;
+  /** The most that may ever be spent on one Outing. */
+  capUsd: number;
+  /** Why it failed. */
+  error: string | null;
+  /** In the order they happened. */
+  proposals: Proposal[];
+}
+
+export interface CostEstimate {
+  /** The stills that are sent, spread evenly over the Outing. Fewer than those taken when all would cost too much. */
+  stillsSent: number;
+  stillsTaken: number;
+  /** The most it can cost. Usually it costs less. */
+  mostUsd: number;
+}
+
+/** A Moment that the editor has found and the user hasn't decided on. */
+export interface Proposal {
+  id: string;
+  recording: string;
+  /** From the start of the Recording. */
+  startSeconds: number;
+  endSeconds: number;
+  subject: string;
+  kind: MomentKind;
+  /** Where the view starts out pointing. */
+  direction: Direction;
+}
+
 export interface ApiError {
   error: string;
 }

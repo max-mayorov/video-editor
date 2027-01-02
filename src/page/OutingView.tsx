@@ -4,6 +4,7 @@ import { AnalysisPanel } from "./AnalysisPanel.tsx";
 import { FolderPicker } from "./FolderPicker.tsx";
 import { formatLength, languageName } from "./format.ts";
 import { changeOuting, getOuting, messageOf } from "./localApp.ts";
+import { ProposalsPanel } from "./ProposalsPanel.tsx";
 import { RecordingList } from "./RecordingList.tsx";
 import { RecordingPlayer } from "./RecordingPlayer.tsx";
 import { minutesOf, secondsOf, TargetLengthField } from "./TargetLengthField.tsx";
@@ -104,6 +105,7 @@ export function OutingView({ id, onClose }: { id: string; onClose: () => void })
       />
       {error !== null && <p role="alert">{error}</p>}
       <AnalysisPanel outingId={outing.id} />
+      <ProposalsPanel outingId={outing.id} />
       <RecordingList
         key={outing.folder}
         folder={outing.folder}

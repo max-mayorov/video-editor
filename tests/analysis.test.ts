@@ -7,6 +7,7 @@ import { type RunningServer, startServer } from "../src/server/startServer.ts";
 import { type Stitcher, StitchingError } from "../src/stitching/stitcher.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
 import { standInStills, stillOf } from "./standInStitcher.ts";
+import { standInClaude } from "./standInClaude.ts";
 
 const first = "VID_20260704_140322_00_001.insv";
 const second = "VID_20260704_235958_00_002.insv";
@@ -19,7 +20,7 @@ afterEach(async () => {
 
 /** Starts the app the way `npm start` does. Closing it and starting it with the same data folder is a restart. */
 async function startApp(dataFolder: string, stitcher: Stitcher) {
-  const server = await startServer({ homeFolder: "/", pageFolder: "/", dataFolder, stitcher, port: 0 });
+  const server = await startServer({ homeFolder: "/", pageFolder: "/", dataFolder, stitcher, claude: standInClaude(), port: 0 });
   running.add(server);
   async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${server.url}/api/outings${path}`, {

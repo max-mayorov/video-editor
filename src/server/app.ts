@@ -3,8 +3,10 @@ import { Hono } from "hono";
 import { access } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
-import type { Analysis, ApiError, FolderContents, FolderListing, Outing, Still } from "../api.ts";
+import type { Analysis, ApiError, FolderContents, FolderListing, Outing, Proposing, Still } from "../api.ts";
 import { Analyses } from "../analysis/analyses.ts";
+import { type Claude, ClaudeError } from "../claude/claude.ts";
+import { Proposals } from "../proposals/proposals.ts";
 import { InvalidSetup, OutingStore } from "../outings/outingStore.ts";
 import { listRecordings } from "../recordings/listRecordings.ts";
 import { type Stitcher, StitchingError } from "../stitching/stitcher.ts";
@@ -18,13 +20,16 @@ export interface AppOptions {
   stitcher: Stitcher;
   /** Where the editor keeps what it saves, such as Outings. Never inside a folder of Recordings. */
   dataFolder: string;
+  /** Tests give a stand-in, so that they never reach the real Claude API. */
+  claude: Claude;
 }
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
 export function createApp(
-  { homeFolder, pageFolder, dataFolder, stitcher }: AppOptions,
+  { homeFolder, pageFolder, dataFolder, stitcher, claude }: AppOptions,
   analyses = new Analyses(dataFolder, stitcher),
+  proposals = new Proposals(dataFolder, analyses, claude),
 ): Hono {
   const app = new Hono();
   const outings = new OutingStore(dataFolder);
@@ -118,11 +123,26 @@ export function createApp(
     return c.body(still, 200, { "Content-Type": "image/jpeg", "Cache-Control": "no-store" });
   });
 
+  app.get("/api/outings/:id/proposals", async (c) => {
+    const outing = await outings.get(c.req.param("id"));
+    if (!outing) return c.json<ApiError>({ error: NO_SUCH_OUTING }, 404);
+    return c.json<Proposing>(await proposals.get(outing.id));
+  });
+
+  app.post("/api/outings/:id/proposals/start", async (c) => {
+    const outing = await outings.get(c.req.param("id"));
+    if (!outing) return c.json<ApiError>({ error: NO_SUCH_OUTING }, 404);
+    const body = (await c.req.json().catch(() => null)) as { agreedUsd?: unknown } | null;
+    await proposals.start(outing.id, body?.agreedUsd);
+    return c.json<Proposing>(await proposals.get(outing.id));
+  });
+
   app.use(serveStatic({ root: pageFolder }));
 
   app.onError((error, c) => {
     if (error instanceof StitchingError) return c.json<ApiError>({ error: error.message }, 500);
     if (error instanceof InvalidSetup) return c.json<ApiError>({ error: error.message }, 400);
+    if (error instanceof ClaudeError) return c.json<ApiError>({ error: error.message }, 409);
     const code = "code" in error ? error.code : undefined;
     if (code === "ENOENT") return c.json<ApiError>({ error: missing(c.req.path) }, 404);
     if (code === "ENOTDIR") return c.json<ApiError>({ error: "This is not a folder" }, 400);

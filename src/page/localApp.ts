@@ -1,4 +1,13 @@
-import type { Analysis, ApiError, FolderContents, FolderListing, Outing, OutingChanges, OutingSetup } from "../api.ts";
+import type {
+  Analysis,
+  ApiError,
+  FolderContents,
+  FolderListing,
+  Outing,
+  OutingChanges,
+  OutingSetup,
+  Proposing,
+} from "../api.ts";
 
 /** What the local app refused, with its message for the user. */
 export class LocalAppError extends Error {
@@ -51,6 +60,13 @@ export const startAnalysis = (id: string) =>
 
 export const stopAnalysis = (id: string) =>
   send<Analysis>("POST", `/api/outings/${encodeURIComponent(id)}/analysis/stop`, {}, {});
+
+export const getProposing = (id: string) =>
+  send<Proposing>("GET", `/api/outings/${encodeURIComponent(id)}/proposals`);
+
+/** Nothing is sent to Claude before the user agrees to spend at most this much. */
+export const startProposing = (id: string, agreedUsd: number | null) =>
+  send<Proposing>("POST", `/api/outings/${encodeURIComponent(id)}/proposals/start`, {}, { agreedUsd });
 
 /** The stitched video of a Recording, from a time in it to its end. */
 export const getVideo = (folder: string, recording: string, start: number, signal: AbortSignal) =>
