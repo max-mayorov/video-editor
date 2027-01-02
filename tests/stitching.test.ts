@@ -8,6 +8,7 @@ import { createApp } from "../src/server/app.ts";
 import { buildSwift, swiftFilesIn } from "../src/stitching/buildStitcher.ts";
 import { macStitcher } from "../src/stitching/macStitcher.ts";
 import type { Analysis, Outing, Still } from "../src/api.ts";
+import type { Stitcher } from "../src/stitching/stitcher.ts";
 import { folderWith } from "./generatedFiles.ts";
 
 type Direction = [x: number, y: number, z: number];
@@ -30,12 +31,13 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the 
   let folder: string;
   let testing: string;
   let app: ReturnType<typeof createApp>;
+  let stitcher: Stitcher;
 
   beforeAll(async () => {
     const buildFolder = join(root, "build");
     const sources = await swiftFilesIn(join(root, "stitcher"));
     const shared = sources.filter((path) => /(Trailer|Lenses)\.swift$/.test(path));
-    const [stitcher, tool, empty] = await Promise.all([
+    const [program, tool, empty] = await Promise.all([
       buildSwift("stitcher", sources, buildFolder),
       buildSwift("testing", [...shared, join(root, "stitcher/testing/main.swift")], buildFolder),
       folderWith({}),
@@ -43,11 +45,12 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the 
     testing = tool;
     folder = empty;
     await run(testing, ["make", join(folder, name)]);
+    stitcher = macStitcher(() => Promise.resolve(program));
     app = createApp({
       homeFolder: folder,
       pageFolder: folder,
       dataFolder: await folderWith({}),
-      stitcher: macStitcher(() => Promise.resolve(stitcher)),
+      stitcher,
     });
   }, 120_000);
 
@@ -159,6 +162,21 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("the 
       );
       expect(Math.max(...(errors ?? [NaN]))).toBeLessThan(6);
     }
+  });
+
+  test("skips what is damaged in a Recording, and takes the later stills", { timeout: 60_000 }, async () => {
+    const recording = join(await folderWith({}), name);
+    await run(testing, ["make", recording]);
+    const damaged = await readFile(recording);
+    // After the box's type and its length, which the writer can put there.
+    const pictures = damaged.indexOf("mdat") + 12;
+    damaged.fill(0, pictures, pictures + Math.round((damaged.indexOf("moov") - pictures) / 8));
+    await writeFile(recording, damaged);
+
+    const stills: (Uint8Array | null)[] = [];
+    for await (const still of stitcher.takeStills(recording, [0, 2], new AbortController().signal)) stills.push(still);
+
+    expect(stills.map((still) => still && Buffer.from(still.subarray(0, 2)).toString("hex"))).toEqual([null, "ffd8"]);
   });
 
   test("says why a Recording can't be played", async () => {

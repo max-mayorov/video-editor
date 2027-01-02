@@ -9,7 +9,8 @@ struct Stills {
   private static let quality = 0.6
 
   /// Writes each still as soon as it's ready, in the order of `times`: the length of the JPEG as a
-  /// little-endian 32-bit number, and then the JPEG.
+  /// little-endian 32-bit number, and then the JPEG. A still that can't be taken has length 0, so that
+  /// one damaged spot doesn't cost the rest of the Recording.
   static func write(recording path: String, at times: [Double], to output: FileHandle) async throws {
     // Analysis runs for hours with nobody at the Mac, which would otherwise go to sleep.
     let activity = ProcessInfo.processInfo.beginActivity(
@@ -19,9 +20,17 @@ struct Stills {
     let recording = try await Recording(path: path)
     let sphere = try makePicture()
     let images = CIContext(options: [.cacheIntermediates: false])
+    var hasFailed = false
     for time in times {
-      try autoreleasepool {
-        let still = try take(at: time, from: recording, by: images, using: sphere)
+      autoreleasepool {
+        var still = Data()
+        do {
+          still = try take(at: time, from: recording, by: images, using: sphere)
+        } catch {
+          // The first reason is enough, because a damaged file can have thousands.
+          if !hasFailed { FileHandle.standardError.write(Data("No still at \(time) s: \(error)\n".utf8)) }
+          hasFailed = true
+        }
         var message = Data()
         withUnsafeBytes(of: UInt32(still.count).littleEndian) { message.append(contentsOf: $0) }
         do {

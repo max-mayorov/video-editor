@@ -129,6 +129,7 @@ export function createApp(
     if (code === "EACCES" || code === "EPERM") {
       return c.json<ApiError>({ error: "The editor isn't allowed to read this folder" }, 403);
     }
+    if (code === "ENOSPC") return c.json<ApiError>({ error: "There isn't enough room on this Mac" }, 507);
     console.error(error);
     return c.json<ApiError>({ error: "Something went wrong in the editor" }, 500);
   });

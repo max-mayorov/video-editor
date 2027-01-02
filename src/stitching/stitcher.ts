@@ -13,11 +13,11 @@ export interface Stitcher {
 
   /**
    * Takes small JPEG stills at these times in the Recording, and gives them in the same order, each as
-   * soon as it's ready. Ask for all stills of a Recording at once, because opening it takes seconds.
+   * soon as it's ready, or null for a time whose picture can't be read. Ask for all stills of a Recording at once, because opening it takes seconds.
    * Aborting the signal stops the work, which then throws some error. Otherwise it throws a
    * StitchingError when the user can be told why.
    */
-  takeStills(recordingPath: string, times: number[], signal: AbortSignal): AsyncIterable<Uint8Array>;
+  takeStills(recordingPath: string, times: number[], signal: AbortSignal): AsyncIterable<Uint8Array | null>;
 }
 
 export interface StitchedVideo {

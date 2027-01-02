@@ -45,9 +45,11 @@ export interface StandInStills extends Stitcher {
 
 /**
  * Takes made-up stills that say what they show. After `most` stills it gets stuck until it's aborted.
- * Recordings in `failures` fail after one still.
+ * Recordings in `failures` fail after one still, and the times in `unreadable` can't be read.
  */
-export function standInStills(options: { most?: number; failures?: Record<string, Error> } = {}): StandInStills {
+export function standInStills(
+  options: { most?: number; failures?: Record<string, Error>; unreadable?: number[] } = {},
+): StandInStills {
   let left = options.most ?? Infinity;
   const stitcher: StandInStills = {
     ...noStitcher,
@@ -65,7 +67,7 @@ export function standInStills(options: { most?: number; failures?: Record<string
         }
         signal.throwIfAborted();
         left -= 1;
-        yield stillOf(recording, time);
+        yield options.unreadable?.includes(time) ? null : stillOf(recording, time);
       }
     },
   };

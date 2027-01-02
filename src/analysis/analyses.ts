@@ -19,10 +19,12 @@ interface SavedAnalysis {
 }
 
 interface SavedRecording extends Recording {
-  /** Tells whether the file is still the same one, also after it was moved. */
   sizeBytes: number;
   error: string | null;
 }
+
+/** Saved with the stills of a Recording, to tell whether a file with its name is still the same one. */
+type Identity = Pick<SavedRecording, "sizeBytes" | "durationSeconds">;
 
 /** The whole analysis can't go on. The message tells the user why. */
 class AnalysisProblem extends Error {}
@@ -95,11 +97,7 @@ export class Analyses {
     return this.inTurn(async () => {
       const interrupted: { id: string; startedAt: string }[] = [];
       for (const { id } of await this.outings.list()) {
-        const saved = await this.read(id).catch((error: unknown) => {
-          // One damaged file can't keep the others from going on.
-          console.error(`The saved analysis of Outing ${id} can't be read`, error);
-          return null;
-        });
+        const saved = await this.read(id);
         if (saved?.state === "under way") interrupted.push({ id, startedAt: saved.startedAt });
       }
       interrupted.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
@@ -192,7 +190,11 @@ export class Analyses {
       await this.analyse(outingId, job);
     } catch (error) {
       if (!(error instanceof AnalysisProblem)) console.error("An analysis failed", error);
-      const message = error instanceof AnalysisProblem ? error.message : "Something went wrong in the editor";
+      const message = isCode(error, "ENOSPC")
+        ? "There isn't enough room on this Mac for the stills"
+        : error instanceof AnalysisProblem
+          ? error.message
+          : "Something went wrong in the editor";
       await this.read(outingId)
         .then((saved) => saved && this.save(outingId, { ...saved, state: "failed", error: message }))
         .catch((error: unknown) => {
@@ -221,7 +223,7 @@ export class Analyses {
         await this.takeStills(outingId, outing.folder, recording, job);
       } catch (error) {
         if (isStopped()) return;
-        if (isCode(error, "ENOSPC")) throw new AnalysisProblem("There isn't enough room on this Mac for the stills");
+        if (isCode(error, "ENOSPC")) throw error;
         // When a disk is disconnected, its Recordings aren't to blame.
         await checkFolder(outing.folder);
         if (!(error instanceof StitchingError)) console.error(`${recording.name} can't be analysed`, error);
@@ -248,11 +250,10 @@ export class Analyses {
     const { recordings, unusableFiles } = await listRecordings(folder);
     for (const recording of recordings) {
       const { size } = await stat(join(folder, recording.name));
-      const known = before.find(({ name }) => name === recording.name);
-      if (known && (known.sizeBytes !== size || known.durationSeconds !== recording.durationSeconds)) {
-        // Another file with the same name, so its stills show something else.
-        await rm(this.stillsFolder(outingId, recording.name), { recursive: true, force: true });
-      }
+      await this.prepareStills(outingId, recording.name, {
+        sizeBytes: size,
+        durationSeconds: recording.durationSeconds,
+      });
       found.push({ ...recording, sizeBytes: size, error: null });
     }
     // The page lists files that can't be used, but one that could be used before has stills, which stay.
@@ -263,21 +264,37 @@ export class Analyses {
     return found;
   }
 
+  /** Removes the stills of another file that had the same name, because they show something else. */
+  private async prepareStills(outingId: string, recordingName: string, identity: Identity): Promise<void> {
+    const folder = this.stillsFolder(outingId, recordingName);
+    const file = join(folder, "recording.json");
+    const current = JSON.stringify(identity);
+    const saved = await readOrNull(file);
+    if (saved && new TextDecoder().decode(saved) === current) return;
+    await rm(folder, { recursive: true, force: true });
+    await saveFile(file, current);
+  }
+
   private async takeStills(outingId: string, folder: string, recording: SavedRecording, job: Job): Promise<void> {
     const taken = new Set(await this.timesTaken(outingId, recording));
     const missing = plannedTimes(recording).filter((time) => !taken.has(time));
     if (missing.length === 0) return;
     let done = 0;
+    let failed = 0;
     for await (const still of this.stitcher.takeStills(join(folder, recording.name), missing, job.control.signal)) {
       const time = missing[done];
       if (time === undefined) break;
-      await saveFile(this.stillFile(outingId, recording.name, time), still);
       done += 1;
+      if (still === null) {
+        failed += 1;
+        continue;
+      }
+      await saveFile(this.stillFile(outingId, recording.name, time), still);
       if (job.pace) job.pace.taken += 1;
     }
-    if (done < missing.length && !job.control.signal.aborted) {
-      throw new StitchingError("Some stills of this Recording are missing");
-    }
+    if (job.control.signal.aborted) return;
+    failed += missing.length - done;
+    if (failed > 0) throw new StitchingError(`${failed} of its stills couldn't be taken`);
   }
 
   private async timesTaken(outingId: string, recording: SavedRecording): Promise<number[]> {
@@ -289,9 +306,18 @@ export class Analyses {
     return plannedTimes(recording).filter((time) => files.has(stillName(time)));
   }
 
+  /** Null when there is none, or a damaged one. Starting over then finds the stills that were taken. */
   private async read(outingId: string): Promise<SavedAnalysis | null> {
     const file = await readOrNull(this.fileOf(outingId));
-    return file && (JSON.parse(new TextDecoder().decode(file)) as SavedAnalysis);
+    if (!file) return null;
+    try {
+      const saved = JSON.parse(new TextDecoder().decode(file)) as Partial<SavedAnalysis> | null;
+      if (Array.isArray(saved?.recordings)) return saved as SavedAnalysis;
+    } catch {
+      // Falls through to the same answer as for a file with something else in it.
+    }
+    console.error(`The saved analysis of Outing ${outingId} is damaged`);
+    return null;
   }
 
   private save(outingId: string, analysis: SavedAnalysis): Promise<void> {

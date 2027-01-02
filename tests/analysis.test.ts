@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readdir, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -294,4 +294,52 @@ test("says that it failed, even when that can't be saved", async () => {
   await chmod(saved, 0o755);
   await app.start(id);
   await app.reaches(id, { state: "finished", error: null });
+});
+
+test("doesn't take the stills of a Recording that is gone for those of another with its name", async () => {
+  const folder = await twoRecordings();
+  const stitcher = standInStills();
+  const app = await startApp(await newDataFolder(), stitcher);
+  const id = await app.setUp(folder);
+  await app.start(id);
+  await app.reaches(id, { state: "finished" });
+  await rm(join(folder, first));
+  await app.start(id);
+  expect((await app.reaches(id, { state: "finished" })).recordings).toHaveLength(1);
+  stitcher.requests.length = 0;
+  await writeFile(join(folder, first), insvFile({ durationSeconds: 9 }));
+
+  await app.start(id);
+
+  await app.reaches(id, { state: "finished", recordings: [{ stillsTaken: 5 }, {}] });
+  expect(stitcher.requests).toEqual([{ recording: first, times: [0, 2, 4, 6, 8] }]);
+});
+
+test("goes past a time that can't be read, and says that stills are missing", async () => {
+  const app = await startApp(await newDataFolder(), standInStills({ unreadable: [2] }));
+  const id = await app.setUp(await twoRecordings());
+
+  await app.start(id);
+
+  const error = "1 of its stills couldn't be taken";
+  await app.reaches(id, { state: "finished", recordings: [{ stillsTaken: 2, error }, { stillsTaken: 3, error }] });
+  expect((await app.stillsOf(id)).map(({ seconds }) => seconds)).toEqual([0, 4, 0, 4, 6]);
+});
+
+test.each(["", "null", "{ half an anal"])("starts over from the saved stills when its file holds %j", async (damaged) => {
+  const dataFolder = await newDataFolder();
+  const before = await startApp(dataFolder, standInStills({ most: 4 }));
+  const id = await before.setUp(await twoRecordings());
+  await before.start(id);
+  await before.reaches(id, { recordings: [{ stillsTaken: 3 }, { stillsTaken: 1 }] });
+  await before.quit();
+  await writeFile(join(dataFolder, "analyses", id, "analysis.json"), damaged);
+
+  const stitcher = standInStills();
+  const after = await startApp(dataFolder, stitcher);
+  expect(await after.analysisOf(id)).toMatchObject({ state: "not started" });
+  await after.start(id);
+
+  await after.reaches(id, { state: "finished" });
+  expect(stitcher.requests).toEqual([{ recording: second, times: [2, 4, 6] }]);
 });

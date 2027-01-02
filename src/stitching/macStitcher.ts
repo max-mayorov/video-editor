@@ -60,21 +60,21 @@ async function ended(child: ChildProcessByStdio<null, Readable, Readable>): Prom
     complaint += text;
   });
   const [code] = (await once(child, "close")) as [number | null];
-  if (complaint) console.error(`Stitching stopped: ${complaint.trim()}`);
+  if (complaint) console.error(`The stitcher said: ${complaint.trim()}`);
   if (code === 0) return null;
   // Code 1 comes with a reason that is written for the user.
   return new StitchingError(code === 1 && complaint ? complaint.trim() : STOPPED);
 }
 
-/** Takes apart what Stills.swift writes: the length of each still, and then the still. */
-async function* stillsIn(output: Readable): AsyncGenerator<Buffer> {
+/** Takes apart what Stills.swift writes: the length of each still, and then the still. A failed one has no length. */
+async function* stillsIn(output: Readable): AsyncGenerator<Buffer | null> {
   let received = Buffer.alloc(0);
   for await (const chunk of output as AsyncIterable<Buffer>) {
     received = Buffer.concat([received, chunk]);
     while (received.length >= 4) {
       const end = 4 + received.readUInt32LE(0);
       if (received.length < end) break;
-      yield received.subarray(4, end);
+      yield end > 4 ? received.subarray(4, end) : null;
       received = received.subarray(end);
     }
   }
