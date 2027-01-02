@@ -7,7 +7,7 @@ import type { Claude } from "../src/claude/claude.ts";
 import { type RunningServer, startServer } from "../src/server/startServer.ts";
 import type { Stitcher } from "../src/stitching/stitcher.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
-import { type AnsweredMoment, type Shown, sameAccountAs, standInClaude, stillsIn } from "./standInClaude.ts";
+import { type AnsweredMoment, type ShownStill, sameAccountAs, standInClaude, stillsIn } from "./standInClaude.ts";
 import { shownIn, standInStills, stillOf } from "./standInStitcher.ts";
 
 const first = "VID_20260704_140322_00_001.insv";
@@ -92,7 +92,7 @@ interface Sight {
 
 /** Answers like a Claude that sees these sights in the stills it is shown, and nothing in the others. */
 function seeing(sights: Sight[]) {
-  return (_model: string, shown: Shown[]): AnsweredMoment[] =>
+  return (_model: string, shown: ShownStill[]): AnsweredMoment[] =>
     sights.flatMap(({ recording, from, to, subject, kind, x, y }) => {
       const numbers = shown.flatMap((still, index) =>
         still.recording === recording && still.seconds >= from && still.seconds <= to ? [index + 1] : [],
@@ -306,6 +306,26 @@ test("keeps counting what was spent when the saved Proposals are damaged", async
 
   const { estimate } = await after.reaches(id, { state: "not started", spentUsd });
   expect(estimate?.mostUsd).toBeLessThanOrEqual(1 - spentUsd);
+});
+
+test("says so when Claude couldn't answer, and sends those requests again when the user tries again", async () => {
+  const options = { answer: seeing([lake]), isOverloaded: true };
+  const claude = standInClaude(options);
+  const app = await startApp(await newDataFolder(), claude);
+  const id = await app.analysed(await twoRecordings());
+  await app.agree(id);
+  const { spentUsd } = await app.reaches(id, { state: "failed", error: "Claude couldn't answer: Overloaded" });
+  expect(spentUsd).toBe(0);
+
+  options.isOverloaded = false;
+  expect(await app.startWith(id, {})).toMatchObject({ status: 200 });
+
+  await app.reaches(id, { state: "finished", proposals: [{ subject: "The lake below the pass" }] });
+  expect(claude.batches.map(({ requests }) => requests.map(({ params }) => params.model))).toEqual([
+    ["claude-haiku-5-5"],
+    ["claude-haiku-5-5"],
+    ["claude-sonnet-5-6"],
+  ]);
 });
 
 test("counts the whole cap as spent when what was spent can't be read any more, and sends nothing", async () => {

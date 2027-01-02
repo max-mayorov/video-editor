@@ -1,7 +1,5 @@
 import type { Direction } from "../api.ts";
 
-export type { Direction };
-
 /** How much the flat view shows from left to right, in degrees. */
 export const VIEW_WIDTH = 90;
 

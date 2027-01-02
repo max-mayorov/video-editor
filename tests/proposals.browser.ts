@@ -4,13 +4,13 @@ import { join } from "node:path";
 import type { Claude } from "../src/claude/claude.ts";
 import { startServer } from "../src/server/startServer.ts";
 import { folderWith, insvFile } from "./generatedFiles.ts";
-import { type AnsweredMoment, type Shown, standInClaude } from "./standInClaude.ts";
+import { type AnsweredMoment, type ShownStill, standInClaude } from "./standInClaude.ts";
 import { standInStills } from "./standInStitcher.ts";
 
 const first = "VID_20260704_140322_00_001.insv";
 
 /** Sees a marmot in the stills from 4 to 8 seconds, and nothing else. */
-function seeingAMarmot(_model: string, shown: Shown[]): AnsweredMoment[] {
+function seeingAMarmot(_model: string, shown: ShownStill[]): AnsweredMoment[] {
   const numbers = shown.flatMap(({ seconds }, index) => (seconds >= 4 && seconds <= 8 ? [index + 1] : []));
   if (numbers.length === 0) return [];
   const moment = { subject: "A marmot by the path", kind: "animal", x: 0.5, y: 0.6, interest: 9 };

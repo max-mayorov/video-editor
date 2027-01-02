@@ -12,7 +12,7 @@ import { MOST_TOKENS_PER_PICTURE, tokensOfPicture } from "./jpeg.ts";
 import {
   costOfAnswer,
   firstPassRequest,
-  type Found,
+  type FoundMoment,
   foundIn,
   mostCostOf,
   mostPromptTokens,
@@ -58,13 +58,13 @@ interface SavedRequest {
   customId: string;
   stills: StillRef[];
   /** The Moments of the first pass that it checks, each with the number of stills that belong to it. */
-  checks: { found: Found; stills: number }[];
+  checks: { found: FoundMoment; stills: number }[];
   /** Its entry in the spending, once it was counted as spent. */
   spending: string | null;
   /** The batch it was sent in. */
   batch: string | null;
   /** Null until it is answered. Empty when it wasn't sent because it would have cost too much. */
-  found: Found[] | null;
+  found: FoundMoment[] | null;
 }
 
 /** Every request ever sent for an Outing, with the most it could cost, and what it really cost once that is known. */
@@ -90,6 +90,8 @@ export class Proposals {
   private readonly analyses: Analyses;
   private readonly claude: Claude;
   private readonly jobs = new Map<string, Job>();
+  /** Why finding Moments failed when that couldn't be saved, such as on a full disk. */
+  private readonly unsavedFailures = new Map<string, string>();
   private isWorking = false;
   private isInterrupted = false;
   private lastCommand: Promise<unknown> = Promise.resolve();
@@ -116,12 +118,20 @@ export class Proposals {
       };
     }
     const job = this.jobs.get(outingId);
-    const state = job?.work ? "running" : job || saved.state === "under way" ? "waiting" : saved.state;
+    const unsavedFailure = job ? undefined : this.unsavedFailures.get(outingId);
+    const state =
+      unsavedFailure !== undefined
+        ? "failed"
+        : job?.work
+          ? "running"
+          : job || saved.state === "under way"
+            ? "waiting"
+            : saved.state;
     return {
       ...base,
       state,
       claudeProblem: state === "failed" ? await this.claude.problem() : null,
-      error: saved.error,
+      error: unsavedFailure ?? saved.error,
       proposals: saved.proposals ?? [],
     };
   }
@@ -139,6 +149,7 @@ export class Proposals {
       if (saved?.state === "finished") return;
       if (saved) {
         await this.save(outingId, { ...saved, state: "under way", error: null });
+        this.unsavedFailures.delete(outingId);
       } else {
         const stills = await this.stillsToChooseFrom(outingId);
         if (stills.length === 0) throw new ClaudeError("The stills have to be taken first");
@@ -225,6 +236,7 @@ export class Proposals {
           .then((saved) => saved && this.save(outingId, { ...saved, state: "failed", error: message }))
           .catch((error: unknown) => {
             console.error("That finding Moments failed can't be saved", error);
+            this.unsavedFailures.set(outingId, message);
           });
       }
     } finally {
@@ -239,9 +251,9 @@ export class Proposals {
     const recordings = [...new Set(stills.map(({ recording }) => recording))];
 
     if (!saved.firstPass) {
-      const budget = saved.limitUsd - total(await this.spending(outingId)) - SHORTLIST_SHARE_USD;
       const tokens = await this.tokensPerStill(outingId, stills);
-      const chosen = chooseStills(stills, tokens, recordings, budget);
+      const left = saved.limitUsd - total(await this.spending(outingId));
+      const chosen = chooseStills(stills, tokens, recordings, firstPassBudget(left, stills, tokens, recordings));
       if (chosen.length === 0) throw new ProposingProblem(NOTHING_LEFT);
       saved = { ...saved, firstPass: firstPassPlan(chosen, tokens, recordings) };
       await this.save(outingId, saved);
@@ -297,19 +309,17 @@ export class Proposals {
       bytes = 0;
     };
 
-    for (const request of requests) {
-      if (request.batch !== null || request.found !== null) continue;
+    const unsent = requests.filter(({ batch, found }) => batch === null && found === null);
+    const tooCostly: SavedRequest[] = [];
+    for (const request of unsent) {
       signal.throwIfAborted();
       const shown = await this.show(outingId, request.stills);
-      const params =
-        pass === "firstPass"
-          ? firstPassRequest(model, shown, recordings)
-          : shortlistRequest(model, checksWithStills(request, shown), recordings);
+      const params = paramsOf(model, request, shown, recordings);
       const mostUsd = mostCostOf(model, params, shown);
       const planned = batch.reduce((sum, part) => sum + part.mostUsd, 0);
       // Checked before each request, with everything that was spent before, also before a restart.
       if (total(await this.spending(outingId)) + planned + mostUsd > saved.limitUsd) {
-        request.found = [];
+        tooCostly.push(request);
         continue;
       }
       const size = shown.reduce((sum, { picture }) => sum + (picture?.length ?? 0), 0) * 1.4;
@@ -318,27 +328,33 @@ export class Proposals {
       bytes += size;
     }
     await send();
+    // Left to be sent again when it is tried again, rather than taken for an answer without Moments.
+    if (unsent.length > 0 && tooCostly.length === unsent.length) throw new ProposingProblem(NOTHING_LEFT);
+    for (const request of tooCostly) request.found = [];
 
+    let errors: string[] = [];
     for (const batchId of new Set(requests.flatMap(({ batch, found }) => (batch !== null && found === null ? [batch] : [])))) {
       const results = await this.claude.results(batchId, signal);
       const spending = await this.spending(outingId);
-      let errors: string[] = [];
       for (const { custom_id, result } of results) {
         const request = requests.find((one) => one.batch === batchId && one.customId === custom_id);
         if (!request || request.found !== null) continue;
         const entry = spending.requests.find(({ id }) => id === request.spending);
-        // Requests that fail aren't billed.
-        if (entry) entry.costUsd = result.type === "succeeded" ? costOfAnswer(model, result.message) : 0;
-        request.found = result.type === "succeeded" ? foundIn(result.message, request.stills) : [];
-        if (result.type === "errored") errors = [...errors, result.error.error.message];
-        else if (result.type !== "succeeded") errors = [...errors, `The request was ${result.type}`];
+        if (result.type === "succeeded") {
+          if (entry) entry.costUsd = costOfAnswer(model, result.message);
+          request.found = foundIn(result.message, request.stills);
+          continue;
+        }
+        // Requests that fail aren't billed, and are sent again when it is tried again.
+        if (entry) entry.costUsd = 0;
+        request.batch = null;
+        request.spending = null;
+        errors = [...errors, result.type === "errored" ? result.error.error.message : `A request was ${result.type}`];
       }
       await this.saveSpending(outingId, spending);
       await save();
-      if (errors.length > 0 && errors.length === results.length) {
-        throw new ProposingProblem(`Claude couldn't answer: ${errors[0] ?? ""}`);
-      }
     }
+    if (errors.length > 0) throw new ProposingProblem(`Claude couldn't answer: ${errors[0] ?? ""}`);
     return saved;
   }
 
@@ -346,10 +362,9 @@ export class Proposals {
     const recordings = [...new Set(stills.map(({ recording }) => recording))];
     const tokens = await this.tokensPerStill(outingId, stills);
     const left = CAP_USD - spentUsd;
-    const chosen = chooseStills(stills, tokens, recordings, left - SHORTLIST_SHARE_USD);
+    const chosen = chooseStills(stills, tokens, recordings, firstPassBudget(left, stills, tokens, recordings));
     const firstPass = mostCostOfPlan(FIRST_PASS, firstPassPlan(chosen, tokens, recordings), tokens, recordings);
-    const checks = Array.from({ length: MOST_CHECKED }, () => ({ stills: STILLS_PER_CHECK }));
-    const shortlist = mostCostOfChecks(checks, stills, tokens, recordings);
+    const shortlist = mostCostOfShortlist(stills, tokens, recordings);
     return {
       stillsSent: chosen.length,
       stillsTaken: stills.length,
@@ -431,6 +446,20 @@ export class Proposals {
   }
 }
 
+/**
+ * What the first pass may spend of what is left, keeping enough back for the stronger model. The estimate and the
+ * work use the same, so that the work sends as many stills as the estimate said.
+ */
+function firstPassBudget(leftUsd: number, stills: Still[], tokens: number, recordings: string[]): number {
+  return leftUsd - Math.min(SHORTLIST_SHARE_USD, mostCostOfShortlist(stills, tokens, recordings));
+}
+
+/** The most that checking as many Moments as ever are checked can cost. */
+function mostCostOfShortlist(stills: Still[], tokens: number, recordings: string[]): number {
+  const checks = Array.from({ length: MOST_CHECKED }, () => ({ stills: STILLS_PER_CHECK }));
+  return mostCostOfChecks(checks, stills, tokens, recordings);
+}
+
 function total({ requests }: Spending): number {
   return requests.reduce((sum, { mostUsd, costUsd }) => sum + (costUsd ?? mostUsd), 0);
 }
@@ -478,7 +507,7 @@ function firstPassPlan(stills: StillRef[], tokens: number, recordings: string[])
 
 /** The most promising Moments, as many as the budget allows, each with stills closer together. */
 function shortlistPlan(
-  found: Found[],
+  found: FoundMoment[],
   stills: Still[],
   tokens: number,
   recordings: string[],
@@ -508,7 +537,7 @@ function shortlistPlan(
 function mostCostOfChecks(checks: { stills: number }[], stills: Still[], tokens: number, recordings: string[]): number {
   const [anyStill] = stills;
   if (!anyStill) return 0;
-  const found: Found = {
+  const found: FoundMoment = {
     recording: anyStill.recording,
     firstSeconds: 0,
     lastSeconds: 0,
@@ -530,15 +559,18 @@ function mostCostOfChecks(checks: { stills: number }[], stills: Still[], tokens:
 function mostCostOfPlan(model: Model, requests: SavedRequest[], tokens: number, recordings: string[]): number {
   return requests.reduce((sum, request) => {
     const shown = request.stills.map((still) => ({ ...still, picture: null, tokens }));
-    const params =
-      model === FIRST_PASS
-        ? firstPassRequest(model, shown, recordings)
-        : shortlistRequest(model, checksWithStills(request, shown), recordings);
-    return sum + mostCostOf(model, params, shown);
+    return sum + mostCostOf(model, paramsOf(model, request, shown, recordings), shown);
   }, 0);
 }
 
-function checksWithStills(request: SavedRequest, shown: Shown[]): { found: Found; stills: Shown[] }[] {
+/** A request of the first pass shows only stills, and one of the shortlist also the Moments it checks. */
+function paramsOf(model: Model, request: SavedRequest, shown: Shown[], recordings: string[]) {
+  return request.checks.length === 0
+    ? firstPassRequest(model, shown, recordings)
+    : shortlistRequest(model, checksWithStills(request, shown), recordings);
+}
+
+function checksWithStills(request: SavedRequest, shown: Shown[]): { found: FoundMoment; stills: Shown[] }[] {
   let at = 0;
   return request.checks.map(({ found, stills }) => {
     const part = shown.slice(at, at + stills);
@@ -548,7 +580,7 @@ function checksWithStills(request: SavedRequest, shown: Shown[]): { found: Found
 }
 
 /** Stills of a Moment, spread evenly over it and one still more at each end. */
-function stillsOf(found: Found, stills: Still[]): StillRef[] {
+function stillsOf(found: FoundMoment, stills: Still[]): StillRef[] {
   const ofRecording = stills.filter(({ recording }) => recording === found.recording);
   const firstIndex = ofRecording.findIndex(({ seconds }) => seconds >= found.firstSeconds);
   const lastIndex = ofRecording.findLastIndex(({ seconds }) => seconds <= found.lastSeconds);
@@ -556,7 +588,7 @@ function stillsOf(found: Found, stills: Still[]): StillRef[] {
   return spread(around, STILLS_PER_CHECK);
 }
 
-function proposalsOf(checked: Found[], stills: Still[], recordings: string[]): Proposal[] {
+function proposalsOf(checked: FoundMoment[], stills: Still[], recordings: string[]): Proposal[] {
   return [...checked]
     .sort((a, b) => order(a, recordings) - order(b, recordings) || a.lastSeconds - b.lastSeconds)
     .map((found) => {
@@ -575,7 +607,7 @@ function proposalsOf(checked: Found[], stills: Still[], recordings: string[]): P
 }
 
 /** For sorting by when it happened. */
-function order({ recording, firstSeconds }: Found, recordings: string[]): number {
+function order({ recording, firstSeconds }: FoundMoment, recordings: string[]): number {
   return recordings.indexOf(recording) * 1e7 + firstSeconds;
 }
 

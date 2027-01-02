@@ -4,7 +4,7 @@ import type { Claude, ClaudeRequest } from "../src/claude/claude.ts";
 import { shownIn } from "./standInStitcher.ts";
 
 /** A still that a request showed, in the order they were shown. */
-export interface Shown {
+export interface ShownStill {
   recording: string;
   seconds: number;
 }
@@ -29,11 +29,13 @@ export interface StandInOptions {
   /** What the user would have to do first, such as giving the editor an API key. */
   problem?: string;
   /** Answers a request of this model, which showed these stills. Without it, nothing may be sent. */
-  answer?: (model: string, shown: Shown[]) => AnsweredMoment[];
+  answer?: (model: string, shown: ShownStill[]) => AnsweredMoment[];
   /** Never ends a batch, like one that takes hours, until the waiting for it is aborted. */
   isSlow?: boolean;
   /** Never finishes sending a batch, like an app that dies while it sends one. */
   isStuckSending?: boolean;
+  /** Answers every request with an error, like Claude does when it is overloaded. */
+  isOverloaded?: boolean;
 }
 
 /**
@@ -59,7 +61,11 @@ export function standInClaude(options: StandInOptions = {}): StandInClaude {
       if (options.isSlow) await untilAborted(signal);
       signal.throwIfAborted();
       const { answer } = options;
-      return batch.requests.map(({ customId, params }) => {
+      return batch.requests.map(({ customId, params }): MessageBatchIndividualResponse => {
+        if (options.isOverloaded) {
+          const error = { type: "overloaded_error" as const, message: "Overloaded" };
+          return { custom_id: customId, result: { type: "errored", error: { type: "error", error, request_id: null } } };
+        }
         const stills = stillsIn(params);
         return succeeded(customId, params.model, stills.length, answer(params.model, stills));
       });
@@ -76,7 +82,7 @@ export function sameAccountAs(before: StandInClaude, options: StandInOptions = {
 }
 
 /** The stills in a request, in the order they are shown. */
-export function stillsIn(params: ClaudeRequest["params"]): Shown[] {
+export function stillsIn(params: ClaudeRequest["params"]): ShownStill[] {
   return params.messages.flatMap(({ content }) =>
     typeof content === "string"
       ? []

@@ -13,7 +13,7 @@ export interface StillRef {
 }
 
 /** A Moment that Claude found, before it becomes a Proposal. */
-export interface Found {
+export interface FoundMoment {
   recording: string;
   /** The times of its first and last still. */
   firstSeconds: number;
@@ -100,7 +100,7 @@ export function firstPassRequest(model: Model, stills: Shown[], recordings: stri
 /** Asks the stronger model to check Moments, each with the stills that belong to it. */
 export function shortlistRequest(
   model: Model,
-  moments: { found: Found; stills: Shown[] }[],
+  moments: { found: FoundMoment; stills: Shown[] }[],
   recordings: string[],
 ): MessageCreateParamsNonStreaming {
   const blocks: ContentBlockParam[] = [{ type: "text", text: SHORTLIST_TASK }];
@@ -135,12 +135,13 @@ export function mostPromptTokens(params: MessageCreateParamsNonStreaming, stills
 /** What a request with a Message as its answer really cost. */
 export function costOfAnswer(model: Model, message: Message): number {
   const { input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens } = message.usage;
-  const input = input_tokens + (cache_creation_input_tokens ?? 0) + (cache_read_input_tokens ?? 0);
+  // Nothing is cached, but if it were, writing to the cache costs up to twice as much, and reading from it less.
+  const input = input_tokens + 2 * (cache_creation_input_tokens ?? 0) + (cache_read_input_tokens ?? 0);
   return costOf(model, input, output_tokens);
 }
 
 /** The Moments in an answer to a request that showed these stills. Anything that doesn't make sense is left out. */
-export function foundIn(message: Message, stills: StillRef[]): Found[] {
+export function foundIn(message: Message, stills: StillRef[]): FoundMoment[] {
   const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
   let answer: unknown;
   try {
@@ -149,7 +150,7 @@ export function foundIn(message: Message, stills: StillRef[]): Found[] {
     return [];
   }
   const moments = isRecord(answer) && Array.isArray(answer.moments) ? (answer.moments as unknown[]) : [];
-  return moments.flatMap((moment): Found[] => {
+  return moments.flatMap((moment): FoundMoment[] => {
     if (!isRecord(moment)) return [];
     const { first, last, subject, kind, x, y, interest } = moment;
     const from = typeof first === "number" ? stills[first - 1] : undefined;
