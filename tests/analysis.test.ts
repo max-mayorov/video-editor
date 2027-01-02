@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -253,4 +253,45 @@ test("analyses only what is new when asked again, and starts over with a replace
     { recording: second, times: [0, 2, 4, 6] },
     { recording: "VID_20260705_100000_00_003.insv", times: [0] },
   ]);
+});
+
+test("says that a Recording can't be read any more, and keeps its stills", async () => {
+  const folder = await twoRecordings();
+  const app = await startApp(await newDataFolder(), standInStills());
+  const id = await app.setUp(folder);
+  await app.start(id);
+  await app.reaches(id, { state: "finished" });
+  await writeFile(join(folder, first), "");
+
+  await app.start(id);
+
+  await app.reaches(id, {
+    state: "finished",
+    recordings: [
+      { name: second, error: null },
+      { name: first, stillsTaken: 3, error: "The file is empty" },
+    ],
+  });
+});
+
+test("says that it failed, even when that can't be saved", async () => {
+  const dataFolder = await newDataFolder();
+  const stitcher = standInStills();
+  const takeStills = stitcher.takeStills.bind(stitcher);
+  let isFull = true;
+  const app = await startApp(dataFolder, stitcher);
+  const id = await app.setUp(await twoRecordings());
+  const saved = join(dataFolder, "analyses", id);
+  stitcher.takeStills = async function* (...request) {
+    if (isFull) await chmod(saved, 0o555);
+    yield* takeStills(...request);
+  };
+
+  await app.start(id);
+
+  await app.reaches(id, { state: "failed", error: "Something went wrong in the editor" });
+  isFull = false;
+  await chmod(saved, 0o755);
+  await app.start(id);
+  await app.reaches(id, { state: "finished", error: null });
 });

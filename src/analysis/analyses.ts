@@ -49,6 +49,8 @@ export class Analyses {
   private readonly stitcher: Stitcher;
   /** By the Outing's id, in the order of their turns. */
   private readonly jobs = new Map<string, Job>();
+  /** Why analyses failed that couldn't be saved as failed, such as on a full disk. */
+  private readonly unsavedFailures = new Map<string, string>();
   private isWorking = false;
   private isInterrupted = false;
   private lastCommand: Promise<unknown> = Promise.resolve();
@@ -70,6 +72,7 @@ export class Analyses {
         error: null,
         recordings: recordings.map((recording) => ({ ...recording, error: null })),
       });
+      this.unsavedFailures.delete(outingId);
       this.queue(outingId);
     });
   }
@@ -125,6 +128,10 @@ export class Analyses {
         error: recording.error,
       })),
     );
+    const unsavedFailure = this.unsavedFailures.get(outingId);
+    if (!job && unsavedFailure !== undefined) {
+      return { state: "failed", error: unsavedFailure, recordings, secondsLeft: null };
+    }
     return {
       state: job?.work ? "running" : job || saved.state === "under way" ? "waiting" : saved.state,
       error: saved.error,
@@ -190,6 +197,7 @@ export class Analyses {
         .then((saved) => saved && this.save(outingId, { ...saved, state: "failed", error: message }))
         .catch((error: unknown) => {
           console.error("The analysis can't be saved", error);
+          this.unsavedFailures.set(outingId, message);
         });
     } finally {
       this.jobs.delete(outingId);
@@ -208,6 +216,7 @@ export class Analyses {
     job.pace = { since: performance.now(), taken: 0 };
     for (const recording of recordings) {
       if (isStopped()) return;
+      if (recording.error !== null) continue;
       try {
         await this.takeStills(outingId, outing.folder, recording, job);
       } catch (error) {
@@ -226,15 +235,30 @@ export class Analyses {
 
   private async findRecordings(outingId: string, folder: string, before: SavedRecording[]): Promise<SavedRecording[]> {
     await checkFolder(folder);
+    try {
+      return await this.listWithSizes(outingId, folder, before);
+    } finally {
+      // A disk that is disconnected by now makes the list wrong, or fails it for a less helpful reason.
+      await checkFolder(folder);
+    }
+  }
+
+  private async listWithSizes(outingId: string, folder: string, before: SavedRecording[]): Promise<SavedRecording[]> {
     const found: SavedRecording[] = [];
-    for (const recording of (await listRecordings(folder)).recordings) {
+    const { recordings, unusableFiles } = await listRecordings(folder);
+    for (const recording of recordings) {
       const { size } = await stat(join(folder, recording.name));
       const known = before.find(({ name }) => name === recording.name);
-      if (known && known.sizeBytes !== size) {
+      if (known && (known.sizeBytes !== size || known.durationSeconds !== recording.durationSeconds)) {
         // Another file with the same name, so its stills show something else.
         await rm(this.stillsFolder(outingId, recording.name), { recursive: true, force: true });
       }
       found.push({ ...recording, sizeBytes: size, error: null });
+    }
+    // The page lists files that can't be used, but one that could be used before has stills, which stay.
+    for (const { name, reason } of unusableFiles) {
+      const known = before.find((recording) => recording.name === name);
+      if (known) found.push({ ...known, error: reason });
     }
     return found;
   }
